@@ -150,7 +150,7 @@ For more thorough testing, try these advanced scenarios:
 
 If you encounter bugs or have feature suggestions:
 
-1. Check existing [issues on GitHub](https://github.com/natalie-a-1/Meta-Scraper/issues) to see if it's already reported
+1. Check existing [issues on GitHub](https://github.com/alberteinstein00/Meta-Scraper/issues) to see if it's already reported
 2. Create a new issue with:
    - A clear descriptive title
    - Detailed steps to reproduce
@@ -163,7 +163,7 @@ If you encounter bugs or have feature suggestions:
 <div align="center">
   <p>Thank you for helping test Meta-Scraper!</p>
   <p>
-    <a href="https://github.com/natalie-a-1/Meta-Scraper">Back to Main Repository</a> •
+    <a href="https://github.com/alberteinstein00/Meta-Scraper">Back to Main Repository</a> •
     <a href="README.md">View README</a> •
     <a href="PUBLISHING.md">Publishing Guide</a>
   </p>
