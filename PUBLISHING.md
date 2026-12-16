@@ -2,7 +2,7 @@
 
 <div align="center">
   
-[![Version](https://img.shields.io/badge/version-0.0.1-blue.svg)](https://marketplace.visualstudio.com/items?itemName=natalie-a-1.metascraper)
+[![Version](https://img.shields.io/badge/version-0.0.1-blue.svg)](https://marketplace.visualstudio.com/items?itemName=NatalieHill.metascraper)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 </div>
@@ -101,7 +101,7 @@ When you're ready to publish:
       <li>Click "New Publisher"</li>
       <li>Fill in the details:
         <ul>
-          <li><strong>Publisher ID:</strong> "natalie-a-1" (must match package.json)</li>
+          <li><strong>Publisher ID:</strong> "NatalieHill" (must match package.json)</li>
           <li><strong>Display Name:</strong> Your preferred display name</li>
           <li><strong>Description:</strong> Brief bio or description</li>
         </ul>
@@ -114,7 +114,7 @@ When you're ready to publish:
 
 ```bash
 # Login with your publisher name and PAT
-vsce login natalie-a-1
+vsce login NatalieHill
 # You'll be prompted for your Personal Access Token
 
 # Publish the extension
@@ -151,7 +151,7 @@ You can update your extension's marketplace page information:
 If needed, you can remove your extension from the marketplace:
 
 ```bash
-vsce unpublish natalie-a-1.metascraper
+vsce unpublish NatalieHill.metascraper
 ```
 
 ⚠️ **Warning**: Unpublishing an extension can be disruptive to users. Consider updating instead of removing.
