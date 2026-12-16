@@ -204,7 +204,7 @@ jobs:
 <div align="center">
   <p>Good luck publishing your extension!</p>
   <p>
-    <a href="https://github.com/natalie-a-1/Meta-Scraper">Back to Main Repository</a> •
+    <a href="https://github.com/alberteinstein00/Meta-Scraper">Back to Main Repository</a> •
     <a href="README.md">View README</a> •
     <a href="TESTING.md">Testing Guide</a>
   </p>

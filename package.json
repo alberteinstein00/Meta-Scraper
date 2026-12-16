@@ -4,7 +4,7 @@
   "description": "Strip metadata from media (images, GIFs, videos) before pushing a repo to a public remote",
   "version": "0.1.0",
   "publisher": "NatalieHill",
-  "publisherUrl": "https://github.com/natalie-a-1/",
+  "publisherUrl": "https://github.com/alberteinstein00/",
   "icon": "./images/icon.png",
   "engines": {
     "vscode": "^1.98.0"
@@ -25,18 +25,18 @@
   ],
   "resources": {
     "github": {
-      "account": "https://github.com/natalie-a-1",
-      "repository": "https://github.com/natalie-a-1/Meta-Scraper"
+      "account": "https://github.com/alberteinstein00",
+      "repository": "https://github.com/alberteinstein00/Meta-Scraper"
     },
     "documentation": {
-      "usage": "https://github.com/natalie-a-1/Meta-Scraper/blob/main/README.md",
-      "testing": "https://github.com/natalie-a-1/Meta-Scraper/blob/main/TESTING.md",
-      "publishing": "https://github.com/natalie-a-1/Meta-Scraper/blob/main/PUBLISHING.md"
+      "usage": "https://github.com/alberteinstein00/Meta-Scraper/blob/main/README.md",
+      "testing": "https://github.com/alberteinstein00/Meta-Scraper/blob/main/TESTING.md",
+      "publishing": "https://github.com/alberteinstein00/Meta-Scraper/blob/main/PUBLISHING.md"
     }
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/natalie-a-1/Meta-Scraper.git"
+    "url": "https://github.com/alberteinstein00/Meta-Scraper.git"
   },
   "activationEvents": [
     "onStartupFinished"
