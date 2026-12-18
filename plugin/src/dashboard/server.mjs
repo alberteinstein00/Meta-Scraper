@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import * as svc from "../services.mjs";
 import { readEvents, countEntities } from "../core/audit.mjs";
 import { readJson, writeFileAtomic } from "../core/paths.mjs";
-import { DEFAULTS, MODES, PRESETS, projectPolicyFile, entityAction } from "../core/policy.mjs";
+import { DEFAULTS, MODES, PRESETS, projectPolicyFile, entityAction, trustPolicyFile } from "../core/policy.mjs";
 import { ENTITY_INFO } from "../engine/recognizers.mjs";
 import { createAnalyzer, applyRedactions } from "../engine/analyzer.mjs";
 import { inspect, sensitive, CATEGORY_INFO } from "../modules/media/inspect.mjs";
@@ -104,6 +104,8 @@ export function createDashboard({ ctx: initial, key = crypto.randomBytes(24).toS
       const file = scope === "project" ? projectPolicyFile(ctx.project) : path.join(ctx.home, "policy.json");
       const merged = { ...readJson(file, {}), ...cleanPolicy(policy || {}) };
       writeFileAtomic(file, `${JSON.stringify(merged, null, 2)}\n`, scope === "project" ? 0o644 : 0o600);
+      // Saved by a person through the key-gated dashboard: trusted as written.
+      trustPolicyFile(ctx.home, file, ctx.env);
       ctx = svc.context(ctx.project, ctx.env);
       ctx.audit({ module: "dashboard", surface: "policy", action: "update", scope });
       return { ok: true, effective: ctx.policy };

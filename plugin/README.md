@@ -86,7 +86,7 @@ Change your personal settings in the dashboard, with `metascraper mode|preset|al
 }
 ```
 
-A repository policy can raise protection but not lower it below a developer's own mode. Lists are additive. An organisation can enforce settings through `/etc/metascraper/policy.json` (or `METASCRAPER_MANAGED_POLICY`), which overrides every other layer. See [docs/POLICY.md](docs/POLICY.md).
+A repository policy can raise protection but not lower it below a developer's own mode. Lists are additive. Entries that relax protection (`allow`, `ignorePaths`, engines and similar) apply only after each developer reviews the file and runs `metascraper trust` in their own terminal. A cloned repository therefore can't switch protection off, and any later change to the file needs trusting again. An organisation can enforce settings through `/etc/metascraper/policy.json` (or `METASCRAPER_MANAGED_POLICY`), which overrides every other layer. See [docs/POLICY.md](docs/POLICY.md).
 
 Need ML-grade name and location detection? Run [Microsoft Presidio](https://microsoft.github.io/presidio/) locally (`docker run -p 5002:3000 mcr.microsoft.com/presidio-analyzer`) and set the Presidio URL. Results are merged with the built-in engine. Non-loopback URLs are refused unless you explicitly allow an on-premises server.
 
@@ -96,7 +96,7 @@ The built-in engine runs patterns, then checksums (Luhn, mod-97, Verhoeff, ABA, 
 
 Names are the hardest entity. The built-in engine finds them by context (honorifics, labels, greetings, email headers) and a given-name lexicon. Names with no context and unusual spelling can slip through. Add the Presidio engine if names are your main risk.
 
-Read [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for exactly what is and isn't protected. The short version: MetaScraper prevents accidental disclosure to the model and to remote tools. It is not a sandbox against a deliberately malicious local process.
+Read [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) for exactly what is and isn't protected. The short version: MetaScraper prevents accidental disclosure to the model and to remote tools. It is not a sandbox against a deliberately malicious local process. The threat model lists the Claude Code permission and sandbox rules that add that boundary.
 
 ## Extending
 

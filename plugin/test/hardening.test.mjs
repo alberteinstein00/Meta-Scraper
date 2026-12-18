@@ -50,8 +50,14 @@ test("encoded restored values in command output are re-protected", async (t) => 
     const out = await post(sb, "Bash", { command }, { stdout: `${encoded}\n`, stderr: "", interrupted: false, isImage: false });
     const stdout = out.hookSpecificOutput?.updatedToolOutput?.stdout;
     assert.ok(stdout, `rewritten for ${encoded}`);
-    assert.match(stdout, /PII_EMAIL_[0-9a-f]{8}/);
+    // Either the placeholder itself, or the same encoding of the placeholder.
+    const views = [stdout, Buffer.from(stdout.trim(), "base64").toString("utf8"), Buffer.from(stdout.trim(), "hex").toString("utf8")];
+    assert.ok(
+      views.some((v) => /PII_EMAIL_[0-9a-f]{8}/.test(v)),
+      `placeholder visible for ${encoded}`,
+    );
     assert.ok(!stdout.includes(encoded.slice(4, 16)), `no trace of ${encoded}`);
+    assert.ok(views.every((v) => !v.includes(EMAIL)));
   }
 });
 

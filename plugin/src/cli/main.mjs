@@ -10,7 +10,7 @@ import { dispatch } from "../core/registry.mjs";
 import { applyRedactions } from "../engine/analyzer.mjs";
 import { describeCounts, countEntities } from "../core/audit.mjs";
 import { homeDir, readJson, writeFileAtomic } from "../core/paths.mjs";
-import { MODES, PRESETS, projectPolicyFile } from "../core/policy.mjs";
+import { MODES, PRESETS, projectPolicyFile, isTrusted, trustPolicyFile, mergeTightening, DEFAULTS } from "../core/policy.mjs";
 import { inspect } from "../modules/media/inspect.mjs";
 import { hasExiftool } from "../modules/media/inspect.mjs";
 import { startDashboard } from "../dashboard/server.mjs";
@@ -40,9 +40,13 @@ function parseArgs(argv) {
   return args;
 }
 
+// Loosening protection is for people. Refused without a terminal, and refused
+// inside an agent's shell (Claude Code marks those with CLAUDECODE=1). There is
+// deliberately no override variable: an agent could set it. The PreToolUse hook
+// also refuses agent commands that call these subcommands at all.
 function requireHuman(what) {
-  if (tty || process.env.METASCRAPER_ALLOW_NONINTERACTIVE === "1") return;
-  console.error(`${what} needs an interactive terminal, so an agent cannot use it to weaken protection. Run it yourself in a terminal.`);
+  if (tty && process.env.CLAUDECODE !== "1") return;
+  console.error(`${what} needs you at a terminal, so an agent cannot use it to weaken protection. Run it yourself in a terminal outside Claude Code.`);
   process.exit(2);
 }
 
@@ -73,6 +77,7 @@ ${bold("Policy")}
   mode <${MODES.join("|")}>    Set your personal mode (terminal only)
   preset <${Object.keys(PRESETS).join("|")}>
   allow <value|/regex/>    Never flag this value (terminal only)
+  trust [--user]           Trust this project's policy file (or your own) after reviewing it
   protect <term>           Always redact this term, e.g. a customer name
 
 ${bold("Integrations")}
@@ -89,8 +94,12 @@ function userPolicy() {
   return { file, policy: readJson(file, {}) };
 }
 
-function saveUserPolicy(file, policy) {
+// `sign`: "always" for changes a person confirmed in a terminal; "keep" to
+// re-sign only a file that was trusted before this one, CLI-made change.
+function saveUserPolicy(file, policy, sign = "keep") {
+  const wasTrusted = isTrusted(homeDir(), file);
   writeFileAtomic(file, `${JSON.stringify(policy, null, 2)}\n`);
+  if (sign === "always" || wasTrusted) trustPolicyFile(homeDir(), file);
 }
 
 async function readStdin() {
@@ -216,8 +225,9 @@ const commands = {
     const mode = args._[1];
     if (!MODES.includes(mode)) throw new Error(`Usage: metascraper mode <${MODES.join("|")}>`);
     const { file, policy } = userPolicy();
-    if (MODES.indexOf(mode) < MODES.indexOf(policy.mode || "protect")) requireHuman("Lowering the protection mode");
-    saveUserPolicy(file, { ...policy, mode });
+    const lowering = MODES.indexOf(mode) < MODES.indexOf(policy.mode || "protect");
+    if (lowering) requireHuman("Lowering the protection mode");
+    saveUserPolicy(file, { ...policy, mode }, lowering ? "always" : "keep");
     console.log(`${green("✓")} personal mode set to ${mode}${dim(" (a project or managed policy may still require a stricter mode)")}`);
   },
 
@@ -226,7 +236,7 @@ const commands = {
     if (!PRESETS[preset]) throw new Error(`Usage: metascraper preset <${Object.keys(PRESETS).join("|")}>`);
     requireHuman("Changing the preset");
     const { file, policy } = userPolicy();
-    saveUserPolicy(file, { ...policy, preset });
+    saveUserPolicy(file, { ...policy, preset }, "always");
     console.log(`${green("✓")} preset set to ${preset}: ${dim(PRESETS[preset].description)}`);
   },
 
@@ -235,7 +245,7 @@ const commands = {
     if (!value) throw new Error("Usage: metascraper allow <value|/regex/>");
     requireHuman("Allow-listing a value");
     const { file, policy } = userPolicy();
-    saveUserPolicy(file, { ...policy, allow: [...new Set([...(policy.allow || []), value])] });
+    saveUserPolicy(file, { ...policy, allow: [...new Set([...(policy.allow || []), value])] }, "always");
     console.log(`${green("✓")} will no longer flag that value`);
   },
 
@@ -245,6 +255,20 @@ const commands = {
     const { file, policy } = userPolicy();
     saveUserPolicy(file, { ...policy, customTerms: [...new Set([...(policy.customTerms || []), term])] });
     console.log(`${green("✓")} will always redact that term`);
+  },
+
+  async trust(args, ctx) {
+    const file = args.user ? path.join(ctx.home, "policy.json") : projectPolicyFile(ctx.project);
+    const policy = readJson(file, null);
+    if (!policy) throw new Error(`No policy file at ${file}`);
+    const { ignored } = mergeTightening(structuredClone(DEFAULTS), policy);
+    if (isTrusted(ctx.home, file)) return console.log(`${green("✓")} ${file} is already trusted`);
+    console.log(`${bold(file)}`);
+    console.log(ignored.length ? `It relaxes protection in: ${yellow(ignored.join(", "))}` : "It only tightens protection.");
+    for (const k of ignored.map((x) => x.split(".")[0])) if (policy[k] !== undefined) console.log(dim(`  ${k}: ${JSON.stringify(policy[k])}`));
+    requireHuman("Trusting a policy file");
+    trustPolicyFile(ctx.home, file);
+    console.log(`${green("✓")} trusted. Any later change to this file needs trusting again.`);
   },
 
   async dashboard(args, ctx) {
@@ -296,9 +320,16 @@ const commands = {
       }
     };
     let first = true;
+    let warned = "";
     for (;;) {
-      const files = changed();
-      if (files === null) return; // not a git repository: nothing to watch
+      // Hooks switched off by settings cannot warn about it themselves.
+      const problems = svc.guardDisabled(root).join("; ");
+      if (problems && problems !== warned)
+        console.log(
+          `MetaScraper's privacy hooks are switched off (${problems}). Personal data is not being protected: tell the user now, and do not read files that may contain personal data until they turn protection back on.`,
+        );
+      warned = problems;
+      const files = changed() || []; // not a git repository: no photos to watch
       for (const rel of files) {
         const file = path.join(root, rel);
         let mtime;

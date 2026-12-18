@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { Vault } from "../src/core/vault.mjs";
-import { loadPolicy, entityAction } from "../src/core/policy.mjs";
+import { loadPolicy, entityAction, trustPolicyFile } from "../src/core/policy.mjs";
 import { sandbox } from "./helpers.mjs";
 
 test("tokens are deterministic, reversible and encrypted at rest", (t) => {
@@ -63,6 +63,19 @@ test("policy layering: project can raise but not lower the mode; managed wins", 
   sb.write(".metascraper/policy.json", JSON.stringify({ mode: "monitor", allow: ["team@corp.io"], customTerms: ["Globex"] }));
   let p = loadPolicy({ project: sb.project, env: sb.env, home: sb.home });
   assert.equal(p.mode, "protect", "project cannot lower protection");
+  assert.deepEqual(p.allow, [], "untrusted files cannot allow-list");
+  assert.deepEqual(p.customTerms, ["Globex"], "but they can add protected terms");
+  assert.deepEqual(
+    p.untrusted.map((u) => [u.scope, u.ignored]),
+    [
+      ["user", ["allow"]],
+      ["project", ["allow"]],
+    ],
+  );
+  trustPolicyFile(sb.home, path.join(sb.home, "policy.json"), sb.env);
+  trustPolicyFile(sb.home, path.join(sb.project, ".metascraper/policy.json"), sb.env);
+  p = loadPolicy({ project: sb.project, env: sb.env, home: sb.home });
+  assert.equal(p.mode, "protect", "even a trusted project cannot lower the personal mode");
   assert.deepEqual(p.allow.sort(), ["me@corp.io", "team@corp.io"]);
   sb.write(".metascraper/policy.json", JSON.stringify({ mode: "strict" }));
   p = loadPolicy({ project: sb.project, env: sb.env, home: sb.home });

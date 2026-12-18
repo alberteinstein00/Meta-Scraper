@@ -5,6 +5,7 @@
 //
 // Failure policy: privacy fails closed. If scanning a tool result throws, the
 // result is withheld (in protect/strict) rather than passed through unscanned.
+import { DEFAULTS } from "../core/policy.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { createContext, dispatch, enabledModules } from "../core/registry.mjs";
@@ -67,7 +68,12 @@ export async function handle(input, env = process.env) {
   // Stay well inside the hook timeouts (25 s prompt, 60 s tools) so a slow scan
   // fails closed here rather than timing out, which Claude Code treats as allow.
   const scanBudgetMs = Number(env.METASCRAPER_SCAN_BUDGET_MS) || (input.hook_event_name === "UserPromptSubmit" ? 15000 : 40000);
-  const ctx = createContext({ project, session: input.session_id, env, scanBudgetMs });
+  let ctx;
+  try {
+    ctx = createContext({ project, session: input.session_id, env, scanBudgetMs });
+  } catch (err) {
+    return failClosed(input, err);
+  }
   const event = input.hook_event_name;
   const strictness = ctx.policy.mode;
   if (!enabledModules(ctx).length) return {};
@@ -86,8 +92,14 @@ export async function handle(input, env = process.env) {
       const names = enabledModules(ctx)
         .map((m) => m.name)
         .join(" + ");
+      const untrusted = (ctx.policy.untrusted || [])
+        .map(
+          (u) =>
+            `\nMetaScraper ignored settings in ${u.scope === "project" ? "this project's" : "your"} policy that would relax protection (${u.ignored.join(", ")}), because that file is not trusted. Review it, then run \`metascraper trust${u.scope === "user" ? " --user" : ""}\` in your terminal to apply them.`,
+        )
+        .join("");
       return {
-        systemMessage: `MetaScraper is protecting this session: ${names} (${ctx.policy.mode} mode, ${ctx.policy.preset} preset).`,
+        systemMessage: `MetaScraper is protecting this session: ${names} (${ctx.policy.mode} mode, ${ctx.policy.preset} preset).${untrusted}`,
         hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: res.context.join("\n\n") },
       };
     }
@@ -125,35 +137,54 @@ export async function handle(input, env = process.env) {
     }
   } catch (err) {
     logError(ctx.home, err);
-    if (strictness === "monitor") return { systemMessage: `MetaScraper error (monitor mode, nothing blocked): ${err.message}` };
-    if (event === "PostToolUse") {
-      return {
-        systemMessage: "MetaScraper could not scan a tool result and withheld it.",
-        hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: mapStrings(input.tool_response, () => WITHHELD, { oversize: () => WITHHELD }) },
-      };
-    }
-    if (event === "UserPromptSubmit") {
-      return {
-        decision: "block",
-        reason: `MetaScraper could not scan this prompt (${err.message}), so it was not sent. Run \`metascraper doctor\`, or switch to monitor mode to bypass.`,
-        hookSpecificOutput: { hookEventName: "UserPromptSubmit", suppressOriginalPrompt: true },
-      };
-    }
-    if (event === "PreToolUse") {
-      const category = categorize(input.tool_name, ctx.policy);
-      if (strictness === "strict" || category === "network" || category === "mcp") {
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "deny",
-            permissionDecisionReason: `MetaScraper could not check this call for personal data (${err.message}).`,
-          },
-        };
-      }
-    }
-    return { systemMessage: `MetaScraper error: ${err.message}` };
+    return failClosed(input, err, strictness, ctx.policy);
   }
   return {};
+}
+
+/**
+ * The answer when scanning could not finish. Personal data never passes
+ * unchecked: results are withheld, prompts held back, outbound calls refused.
+ * Used for errors inside the handler and for any failure before it ran.
+ */
+export function failClosed(input, err, mode = "protect", policy = DEFAULTS) {
+  const event = input?.hook_event_name;
+  const why = String(err?.message || err || "unknown error").slice(0, 200);
+  if (mode === "monitor" || mode === "off") return { systemMessage: `MetaScraper error (${mode} mode, nothing blocked): ${why}` };
+  if (event === "PostToolUse") {
+    return {
+      systemMessage: "MetaScraper could not scan a tool result and withheld it.",
+      hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: mapStrings(input.tool_response, () => WITHHELD, { oversize: () => WITHHELD }) },
+    };
+  }
+  if (event === "UserPromptSubmit") {
+    return {
+      decision: "block",
+      reason: `MetaScraper could not scan this prompt (${why}), so it was not sent. Run \`metascraper doctor\`, or switch to monitor mode to bypass.`,
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit", suppressOriginalPrompt: true },
+    };
+  }
+  if (event === "PreToolUse") {
+    const category = categorize(input.tool_name, policy);
+    const command = String(input.tool_input?.command || "");
+    // Outbound calls, and shell commands that publish (git push, curl…), are
+    // refused when they could not be checked; local work carries on.
+    if (
+      mode === "strict" ||
+      category === "network" ||
+      category === "mcp" ||
+      (category === "exec" && /\b(?:git|curl|wget|nc|ssh|scp|rsync)\b|:\/\//.test(command))
+    ) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: `MetaScraper could not check this call for personal data (${why}).`,
+        },
+      };
+    }
+  }
+  return { systemMessage: `MetaScraper error: ${why}` };
 }
 
 async function readStdin() {
@@ -164,12 +195,33 @@ async function readStdin() {
 
 export async function main() {
   let input;
+  let answered = false;
+  const answer = (out) => {
+    if (answered) return;
+    answered = true;
+    process.stdout.write(JSON.stringify(out));
+  };
+  // Anything that escapes still gets a fail-closed answer, never silence:
+  // Claude Code treats a crashed hook as a non-blocking error and continues.
+  const fatal = (err) => {
+    if (input) answer(failClosed(input, err));
+    else {
+      process.stderr.write(`MetaScraper could not run (${err?.message || err}); blocked to be safe.\n`);
+      process.exitCode = 2;
+    }
+  };
+  process.on("uncaughtException", fatal);
+  process.on("unhandledRejection", fatal);
   try {
     input = JSON.parse(await readStdin());
-  } catch {
-    process.stdout.write("{}");
-    return;
+    if (!input || typeof input !== "object") throw new Error("hook input is not an object");
+  } catch (err) {
+    input = undefined;
+    return fatal(err);
   }
-  const out = await handle(input);
-  process.stdout.write(JSON.stringify(out));
+  try {
+    answer(await handle(input));
+  } catch (err) {
+    fatal(err);
+  }
 }

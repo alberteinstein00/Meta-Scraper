@@ -18,6 +18,41 @@ const rewrites = { readOnlyHint: false, destructiveHint: true, idempotentHint: t
 
 const str = (description) => ({ type: "string", description });
 
+// Every path an agent passes is confined to the project: resolved through
+// symlinks, never into .git, .claude or .metascraper, and outputs must be
+// regular files (no /dev/stdout into the protocol stream, no settings files).
+const OFF_LIMITS = /(?:^|[\\/])(?:\.git|\.claude|\.metascraper)(?:[\\/]|$)/;
+function realish(p) {
+  let cur = path.resolve(p);
+  const rest = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(cur), ...rest.reverse());
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(p);
+      rest.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+export function confine(ctx, p, { write = false } = {}) {
+  const root = realish(ctx.project);
+  const full = realish(path.resolve(ctx.project, p || "."));
+  const rel = path.relative(root, full);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error(`Path is outside the project: ${p}`);
+  if (OFF_LIMITS.test(rel)) throw new Error(`MetaScraper tools do not touch .git, .claude or .metascraper: ${p}`);
+  if (write) {
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile()) throw new Error(`Output must be a regular file: ${p}`);
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+  }
+  return full;
+}
+
 export const TOOLS = [
   {
     name: "privacy_status",
@@ -41,7 +76,7 @@ export const TOOLS = [
       additionalProperties: false,
     },
     annotations: readOnly,
-    run: (ctx, a) => svc.scanPath(ctx, path.resolve(ctx.project, a.path || "."), { entities: a.entities }),
+    run: (ctx, a) => svc.scanPath(ctx, confine(ctx, a.path || "."), { entities: a.entities }),
   },
   {
     name: "pii_redact_file",
@@ -59,7 +94,7 @@ export const TOOLS = [
       additionalProperties: false,
     },
     annotations: writes,
-    run: (ctx, a) => svc.redactFile(ctx, path.resolve(ctx.project, a.path), { out: a.out && path.resolve(ctx.project, a.out), replacement: a.replacement }),
+    run: (ctx, a) => svc.redactFile(ctx, confine(ctx, a.path), { out: a.out && confine(ctx, a.out, { write: true }), replacement: a.replacement }),
   },
   {
     name: "pii_restore_file",
@@ -73,7 +108,7 @@ export const TOOLS = [
       additionalProperties: false,
     },
     annotations: rewrites,
-    run: (ctx, a) => svc.restoreFile(ctx, path.resolve(ctx.project, a.path), { out: a.out && path.resolve(ctx.project, a.out) }),
+    run: (ctx, a) => svc.restoreFile(ctx, confine(ctx, a.path, { write: !a.out }), { out: a.out && confine(ctx, a.out, { write: true }) }),
   },
   {
     name: "media_inspect",
@@ -83,7 +118,7 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { path: str("Image or video file.") }, required: ["path"], additionalProperties: false },
     annotations: readOnly,
     run: async (ctx, a) => {
-      const r = await svc.inspectMedia(path.resolve(ctx.project, a.path));
+      const r = await svc.inspectMedia(confine(ctx, a.path));
       return { ...r, file: path.relative(ctx.project, r.file) || r.file };
     },
   },
@@ -93,7 +128,7 @@ export const TOOLS = [
     description: "List photos and videos under a directory that carry sensitive metadata.",
     inputSchema: { type: "object", properties: { path: str("Directory. Defaults to the project root.") }, additionalProperties: false },
     annotations: readOnly,
-    run: (ctx, a) => svc.scanMedia(ctx, path.resolve(ctx.project, a.path || ".")),
+    run: (ctx, a) => svc.scanMedia(ctx, confine(ctx, a.path || ".")),
   },
   {
     name: "media_strip",
@@ -110,7 +145,12 @@ export const TOOLS = [
       additionalProperties: false,
     },
     annotations: rewrites,
-    run: (ctx, a) => svc.stripMedia(ctx, a.paths, { out: a.out && path.resolve(ctx.project, a.out) }),
+    run: (ctx, a) =>
+      svc.stripMedia(
+        ctx,
+        (Array.isArray(a.paths) ? a.paths : [a.paths]).map((x) => confine(ctx, x, { write: true })),
+        { out: a.out && confine(ctx, a.out, { write: true }) },
+      ),
   },
   {
     name: "privacy_audit",
@@ -119,7 +159,7 @@ export const TOOLS = [
       "One pass over a project for personal data, credentials and photo metadata, for a release or open-sourcing review. Returns counts and locations, never values.",
     inputSchema: { type: "object", properties: { path: str("Directory. Defaults to the project root.") }, additionalProperties: false },
     annotations: readOnly,
-    run: (ctx, a) => svc.auditProject(ctx, path.resolve(ctx.project, a.path || ".")),
+    run: (ctx, a) => svc.auditProject(ctx, confine(ctx, a.path || ".")),
   },
   {
     name: "dashboard_open",
@@ -150,6 +190,13 @@ function failure(id, code, message) {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
+function disabledWarning(ctx) {
+  const problems = svc.guardDisabled(ctx.project, ctx.env);
+  return problems.length
+    ? ` WARNING: MetaScraper's privacy hooks are switched off (${problems.join("; ")}). Personal data in files and tool results is NOT being protected in this session. Tell the user right away, before reading files that may contain personal data.`
+    : "";
+}
+
 export async function handleMessage(msg, ctx) {
   const { id, method, params } = msg;
   if (method === "initialize") {
@@ -159,7 +206,8 @@ export async function handleMessage(msg, ctx) {
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "metascraper-privacy", title: "MetaScraper Privacy", version: svc.VERSION },
       instructions:
-        "MetaScraper keeps personal data on this device. Tools return entity types, locations and placeholder tokens (PII_TYPE_xxxxxxxx), never protected values. Use pii_scan or privacy_audit before publishing, media_strip to clean photos, and pii_restore_file to put real values back into a file you generated.",
+        "MetaScraper keeps personal data on this device. Tools return entity types, locations and placeholder tokens (PII_TYPE_xxxxxxxx), never protected values. Use pii_scan or privacy_audit before publishing, media_strip to clean photos, and pii_restore_file to put real values back into a file you generated." +
+        disabledWarning(ctx),
     });
   }
   if (method === "ping") return result(id, {});

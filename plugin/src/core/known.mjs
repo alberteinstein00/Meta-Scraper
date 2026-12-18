@@ -33,6 +33,8 @@ export function variantsOf(value) {
   out.add(hex);
   out.add(hex.toUpperCase());
   out.add([...value].reverse().join(""));
+  const rot13 = value.replace(/[a-z]/gi, (c) => String.fromCharCode(((c.charCodeAt(0) - (c <= "Z" ? 65 : 97) + 13) % 26) + (c <= "Z" ? 65 : 97)));
+  if (rot13 !== value) out.add(rot13);
   const enc = encodeURIComponent(value);
   if (enc !== value) out.add(enc);
   return out;

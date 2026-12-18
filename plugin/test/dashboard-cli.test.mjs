@@ -71,7 +71,7 @@ test("CLI: redact a stream, refuse to loosen protection without a terminal", (t)
   assert.equal(out, "ping [EMAIL] from [IP_ADDRESS]");
   const allow = spawnSync(process.execPath, [CLI, "allow", "maria@gmail.com"], { env: sb.env, cwd: sb.project, stdio: "pipe" });
   assert.equal(allow.status, 2);
-  assert.match(allow.stderr.toString(), /interactive terminal/);
+  assert.match(allow.stderr.toString(), /needs you at a terminal/);
   const mode = spawnSync(process.execPath, [CLI, "mode", "off"], { env: sb.env, cwd: sb.project, stdio: "pipe" });
   assert.equal(mode.status, 2);
   const raise = spawnSync(process.execPath, [CLI, "mode", "strict"], { env: sb.env, cwd: sb.project, stdio: "pipe" });

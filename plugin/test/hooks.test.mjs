@@ -4,9 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { handle } from "../src/adapters/claude-code.mjs";
 import { sandbox, FIXTURES, FAKE } from "./helpers.mjs";
+import { trustPolicyFile } from "../src/core/policy.mjs";
 
 const CUSTOMER = "name: Maria Gonzalez\nemail: maria.gonzalez@gmail.com\nssn: 512-44-7821\n";
 
@@ -291,15 +292,20 @@ test("our own MCP tools and ignored paths are not rewritten", async (t) => {
     sb.env,
   );
   assert.equal(self.hookSpecificOutput, undefined);
-  sb.write(".metascraper/policy.json", JSON.stringify({ ignorePaths: ["fixtures/**"] }));
-  const ignored = await handle(readEvent(sb, path.join(sb.project, "fixtures/fake-users.txt"), CUSTOMER), sb.env);
+  const policyFile = sb.write(".metascraper/policy.json", JSON.stringify({ ignorePaths: ["fixtures/**"] }));
+  const fixture = path.join(sb.project, "fixtures/fake-users.txt");
+  const untrusted = await handle(readEvent(sb, fixture, CUSTOMER), sb.env);
+  assert.ok(untrusted.hookSpecificOutput, "an untrusted policy cannot switch scanning off");
+  trustPolicyFile(sb.home, policyFile, sb.env);
+  const ignored = await handle(readEvent(sb, fixture, CUSTOMER), sb.env);
   assert.equal(ignored.hookSpecificOutput, undefined);
 });
 
 test("fails closed: an unscannable result is withheld, not passed through", async (t) => {
   const sb = sandbox();
   t.after(() => sb.cleanup());
-  sb.write(".metascraper/policy.json", JSON.stringify({ engines: { presidio: { url: "https://presidio.example.net" } } }));
+  const policyFile = sb.write(".metascraper/policy.json", JSON.stringify({ engines: { presidio: { url: "https://presidio.example.net" } } }));
+  trustPolicyFile(sb.home, policyFile, sb.env); // trusted, but remote engines are still refused
   const out = await handle(readEvent(sb, "/f", CUSTOMER), sb.env);
   assert.match(JSON.stringify(out.hookSpecificOutput.updatedToolOutput), /withheld/);
   assert.doesNotMatch(JSON.stringify(out.hookSpecificOutput.updatedToolOutput), /gmail/);
@@ -311,5 +317,8 @@ test("the bundled hook runs as a process with Claude Code's stdin contract", (t)
   const dist = new URL("../dist/hook.mjs", import.meta.url).pathname;
   const out = execFileSync(process.execPath, [dist], { input: JSON.stringify(readEvent(sb, "/f", CUSTOMER)), env: sb.env }).toString();
   assert.match(JSON.parse(out).hookSpecificOutput.updatedToolOutput.file.content, /PII_EMAIL_/);
-  assert.equal(execFileSync(process.execPath, [dist], { input: "not json", env: sb.env }).toString(), "{}");
+  // Unreadable input blocks (exit 2) rather than letting the call through.
+  const bad = spawnSync(process.execPath, [dist], { input: "not json", env: sb.env });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr.toString(), /blocked to be safe/);
 });

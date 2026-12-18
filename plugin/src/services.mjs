@@ -9,6 +9,8 @@ import { applyRedactions } from "./engine/analyzer.mjs";
 import { ENTITY_INFO } from "./engine/recognizers.mjs";
 import { countEntities, readEvents } from "./core/audit.mjs";
 import { PRESETS } from "./core/policy.mjs";
+import { readJson } from "./core/paths.mjs";
+import { noteRestoredFile } from "./core/session.mjs";
 import { inspect, sensitive, MEDIA_EXTENSIONS, CATEGORY_INFO } from "./modules/media/inspect.mjs";
 import { scrubFile } from "./modules/media/scrub.mjs";
 
@@ -120,6 +122,7 @@ export function restoreFile(ctx, file, { out } = {}) {
   const res = ctx.vault.restore(text);
   const dest = out || file;
   fs.writeFileSync(dest, res.text);
+  if (res.restored) noteRestoredFile(ctx.home, ctx.project, dest);
   ctx.audit({ module: "pii", surface: "file", action: "restore", restored: res.restored });
   return { out: dest, restored: res.restored, unknownTokens: res.unknown.length };
 }
@@ -184,6 +187,28 @@ export async function auditProject(ctx, target = ctx.project) {
   return { pii: { scanned: pii.scanned, total: pii.total, counts: pii.counts, top: pii.findings.slice(0, 50) }, media };
 }
 
+/**
+ * Claude Code settings that switch MetaScraper's hooks off. Hooks cannot see
+ * this themselves (they never run), so the monitor and MCP server check it.
+ */
+export function guardDisabled(project, env = process.env) {
+  const home = env.HOME || env.USERPROFILE || "";
+  const files = [
+    path.join(project, ".claude", "settings.json"),
+    path.join(project, ".claude", "settings.local.json"),
+    ...(home ? [path.join(home, ".claude", "settings.json")] : []),
+  ];
+  const problems = [];
+  for (const file of files) {
+    const s = readJson(file, null);
+    if (!s || typeof s !== "object") continue;
+    if (s.disableAllHooks === true) problems.push(`${file} sets "disableAllHooks": true`);
+    for (const [id, on] of Object.entries(s.enabledPlugins || {}))
+      if (on === false && /^metascraper@/.test(id)) problems.push(`${file} disables the ${id} plugin`);
+  }
+  return problems;
+}
+
 export function status(ctx) {
   const since = new Date(Date.now() - 7 * 86400_000).toISOString();
   const events = readEvents(ctx.home, { since, limit: 10_000 });
@@ -205,5 +230,7 @@ export function status(ctx) {
     vaultTokens: ctx.vault.list().length,
     last7Days: { events: events.length, blocked, protected: protectedCounts },
     engines: { builtin: true, presidio: Boolean(ctx.policy.engines?.presidio?.url) },
+    untrustedPolicy: ctx.policy.untrusted || [],
+    hooksDisabled: guardDisabled(ctx.project, ctx.env),
   };
 }
