@@ -1,5 +1,12 @@
 # <img src="./images/icon.png" alt="Meta-Scraper Logo" width="30" /> Meta-Scraper: Image Metadata Cleaner
 
+> **New: MetaScraper Privacy for Claude Code.** An on-device privacy layer for AI agents. Personal data and credentials are redacted before the model sees them and restored only on your machine. Photos lose GPS, names and serial numbers before they are viewed or committed. Modular: PII guard and Media guard today. [Read more →](plugin/README.md)
+>
+> ```
+> /plugin marketplace add alberteinstein00/Meta-Scraper
+> /plugin install metascraper@meta-scraper
+> ```
+
 [![Version](https://img.shields.io/visual-studio-marketplace/v/NatalieHill.metascraper)](https://marketplace.visualstudio.com/items?itemName=NatalieHill.metascraper)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 

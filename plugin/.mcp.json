@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "privacy": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/dist/mcp.mjs"],
+      "env": {
+        "METASCRAPER_MODE": "${user_config.mode}",
+        "METASCRAPER_PRESET": "${user_config.preset}",
+        "METASCRAPER_TERMS": "${user_config.protected_terms}",
+        "METASCRAPER_PRESIDIO_URL": "${user_config.presidio_url}"
+      }
+    }
+  }
+}
