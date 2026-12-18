@@ -1,5 +1,12 @@
 # <img src="./images/icon.png" alt="Meta-Scraper Logo" width="30" /> Meta-Scraper: Image Metadata Cleaner
 
+> **New: MetaScraper Privacy for Claude Code.** An on-device privacy layer for AI agents that redacts detected personal data and credentials and strips photo metadata. Requires Claude Code 2.1.295+ and Node.js 20.11+. A failed post-tool hook may not withhold the original result. [Read more →](plugin/README.md)
+>
+> ```
+> /plugin marketplace add alberteinstein00/Meta-Scraper
+> /plugin install metascraper@meta-scraper
+> ```
+
 [![Version](https://img.shields.io/visual-studio-marketplace/v/NatalieHill.metascraper)](https://marketplace.visualstudio.com/items?itemName=NatalieHill.metascraper)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 

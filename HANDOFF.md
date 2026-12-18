@@ -1,4 +1,10 @@
-# MetaScraper MCP handoff — 2026-09-27
+# MetaScraper handoff
+
+## Privacy plugin — 2026-12-17
+
+Branch `claude/privacy-plugin` adds `plugin/`, a Claude Code plugin that turns MetaScraper into a modular on-device privacy layer (PII guard + Media guard), and a repository marketplace at `.claude-plugin/marketplace.json` (`/plugin install metascraper@meta-scraper`). It does not touch `mcp/` or the Vercel deployments. Verified on this host: `npm --prefix plugin run check` (100 tests), `claude plugin validate` for the plugin and the marketplace, and live `claude -p --plugin-dir plugin` sessions with Claude Code 2.1.352. In those sessions the model saw only placeholders when reading a file with personal data, `Edit`/`Write` with placeholders wrote real values to disk, and a prompt containing an email and SSN was held back. Not yet done: installing from the GitHub marketplace after merge, a Presidio engine run against a live analyzer, and Windows. Business positioning and pricing belong in the Lucci Drive, not this repository.
+
+## MetaScraper MCP — 2026-09-27
 
 The product MCP lives in this repository under `mcp/`; shared gateway routes live in `lucci-xyz/mcp`. Production Vercel project `metascraper` deploys from `main` and uses `metascraper-photos`. Sandbox project `metascraper-sandbox` uses a separate store. The public URLs are `https://mcp.luccilabs.xyz/metascraper` and `https://sandbox.mcp.luccilabs.xyz/metascraper`.
 

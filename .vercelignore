@@ -23,3 +23,5 @@
 /mcp/test/
 /mcp/deploy/
 /mcp/.env*
+/plugin/
+/.claude-plugin/

@@ -1,0 +1,8 @@
+[
+  {
+    "name": "photo-watch",
+    "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/cli.mjs\" watch",
+    "description": "Watches the project for new photos carrying location, names or device IDs",
+    "when": "always"
+  }
+]

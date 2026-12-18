@@ -1,0 +1,5 @@
+#!/bin/sh
+# MetaScraper CLI. Added to PATH by Claude Code while the plugin is enabled;
+# can also be symlinked into any PATH directory for use outside Claude Code.
+DIR=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0" 2>/dev/null || echo "$0")")" && pwd)
+exec node "$DIR/../dist/cli.mjs" "$@"

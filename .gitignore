@@ -41,3 +41,5 @@ test-image/*.tiff
 
 # Exiftool temp files
 *_original 
+# The Claude Code plugin ships pre-built bundles (installed plugins have no build step)
+!/plugin/dist/

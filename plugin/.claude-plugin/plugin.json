@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "metascraper",
+  "displayName": "MetaScraper Privacy",
+  "version": "1.0.0",
+  "description": "Requires Claude Code 2.1.295+ and Node.js 20.11+. Redacts detected personal data and credentials and strips photo metadata on-device. A failed post-tool hook may not withhold the original result.",
+  "author": {
+    "name": "Lucci Labs",
+    "url": "https://github.com/alberteinstein00/Meta-Scraper"
+  },
+  "homepage": "https://github.com/alberteinstein00/Meta-Scraper/tree/main/plugin",
+  "repository": "https://github.com/alberteinstein00/Meta-Scraper",
+  "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "keywords": [
+    "privacy",
+    "pii",
+    "redaction",
+    "dlp",
+    "secrets",
+    "exif",
+    "metadata",
+    "gdpr",
+    "hipaa",
+    "compliance"
+  ],
+  "userConfig": {
+    "mode": {
+      "type": "string",
+      "title": "Protection mode",
+      "description": "protect: redact and block (recommended). strict: also refuse network commands that carry restored values. monitor: detect and log only. off: disabled.",
+      "options": [
+        "protect",
+        "strict",
+        "monitor",
+        "off"
+      ],
+      "default": "protect"
+    },
+    "preset": {
+      "type": "string",
+      "title": "Data preset",
+      "description": "standard: personal data and credentials. hipaa: also every date and medical IDs. gdpr: also private IP and MAC addresses. pci: payment data and credentials only. secrets: credentials only.",
+      "options": [
+        "standard",
+        "hipaa",
+        "gdpr",
+        "pci",
+        "secrets"
+      ],
+      "default": "standard"
+    },
+    "protected_terms": {
+      "type": "string",
+      "title": "Always-protect terms",
+      "description": "Optional comma-separated terms to always redact, such as customer names, codenames or internal hostnames.",
+      "sensitive": true,
+      "default": ""
+    },
+    "presidio_url": {
+      "type": "string",
+      "title": "Local Presidio analyzer (optional)",
+      "description": "URL of a Microsoft Presidio Analyzer running on this machine (e.g. http://127.0.0.1:5002) for ML name and location detection. Leave empty to use the built-in engine. Non-local URLs are refused.",
+      "default": ""
+    }
+  }
+}

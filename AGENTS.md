@@ -6,3 +6,5 @@ Production MCP: `https://mcp.luccilabs.xyz/metascraper`. Sandbox MCP: `https://s
 
 Run `npm --prefix mcp run check` for MCP changes and `node mcp/scripts/verify-environments.mjs` for live synthetic photo acceptance. Do not log photo bytes or capability URLs.
 
+The Claude Code plugin lives in `plugin/` and is listed by the repository marketplace at `.claude-plugin/marketplace.json`. It runs entirely on the user's device and is separate from the hosted MCP and its Vercel deployments; changes there do not deploy anything. Edit `plugin/src/`, then run `npm --prefix plugin run check`, which rebuilds the committed `plugin/dist/` bundles, verifies they are current, and runs the tests. Never log or return protected values: agent-facing surfaces return entity types, locations and placeholders only. See `plugin/docs/THREAT-MODEL.md` before changing hooks, the vault or the dashboard.
+

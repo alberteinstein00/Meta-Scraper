@@ -19,3 +19,6 @@ CHANGELOG.md
 **/*.vsix
 
 images/output.gif
+# Claude Code plugin and marketplace (shipped separately)
+plugin/**
+.claude-plugin/**

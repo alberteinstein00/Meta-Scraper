@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "meta-scraper",
+  "owner": { "name": "Lucci Labs", "url": "https://github.com/alberteinstein00/Meta-Scraper" },
+  "description": "MetaScraper: on-device privacy for AI agents.",
+  "plugins": [
+    {
+      "name": "metascraper",
+      "source": "./plugin",
+      "description": "Requires Claude Code 2.1.295+ and Node.js 20.11+. On-device redaction and photo metadata removal. Prompt and pre-tool hook failures block the action; a failed post-tool hook may not withhold the original result.",
+      "version": "1.0.0",
+      "category": "security",
+      "tags": ["privacy", "pii", "dlp", "secrets", "exif", "compliance"]
+    }
+  ]
+}
