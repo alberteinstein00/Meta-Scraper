@@ -2,7 +2,7 @@
 
 ## What MetaScraper protects against
 
-**Accidental disclosure to the model provider.** An agent reads a customer export, a log, a `.env` file, a support ticket or a photo as a routine part of its work. Without MetaScraper, the contents go to a third-party model API and its logs. With MetaScraper, every tool result is scanned on the device and personal data is replaced before the result is returned to the agent host.
+**Accidental disclosure to the model provider.** An agent reads a customer export, a log, a `.env` file, a support ticket or a photo as a routine part of its work. Without MetaScraper, the contents go to a third-party model API and its logs. When the active hook receives a supported tool result, it scans on the device and replaces detected personal data before the result is returned to the agent host.
 
 **Disclosure to third-party tools.** Agents call web fetchers, search engines and MCP servers. Raw personal data in those calls is refused. Placeholders are never restored for network tools. A shell command that would carry restored values over the network, or that ships a file values were restored into, needs the user's approval, or is refused in `strict` mode. Encoded forms of protected values (base64, hex and similar) are recognised too.
 
@@ -18,7 +18,7 @@
 
 | Surface | Mechanism | Guarantee |
 |---|---|---|
-| Tool results (Read, Bash, Grep, Edit/Write echoes, MCP, WebFetch, subagents) | `PostToolUse` → `updatedToolOutput` | Replaced before return to the model. If scanning fails, the result is withheld (fail closed). |
+| Tool results (Read, Bash, Grep, Edit/Write echoes, MCP, WebFetch, subagents) | `PostToolUse` → `updatedToolOutput` | Replaced before return to the model when the host applies the hook decision. The running hook substitutes a withheld result when it handles a scan failure. |
 | Tool inputs to local tools | `PreToolUse` → `updatedInput` | Placeholders restored on-device. The normal permission flow still applies; MetaScraper never auto-approves. |
 | Tool inputs to network tools and MCP servers | `PreToolUse` deny | Raw personal data refused; placeholders not restored. |
 | Shell commands with network intent | `PreToolUse` ask/deny | The user decides in `protect` mode; refused in `strict` mode. |
@@ -27,7 +27,8 @@
 | git commit / push | `PreToolUse` deny/ask + optional git hook | Credentials stop the commit or push. Values the agent only saw as placeholders need approval. Locations are listed, never values. |
 | Shell commands that read local files and reach the network | `PreToolUse` ask/deny | The referenced files and folders are scanned first. |
 | PDFs opened by the agent | `PreToolUse` ask | PDFs reach the model whole and cannot be redacted, so the user decides. |
-| Hook failure of any kind | Fail closed | Results withheld, prompts held back, outbound calls refused. This covers unreadable input, internal errors and an exhausted scan budget. |
+| Scan failure handled by the running hook | Withhold or deny | Covers supported events where the hook returns a decision, including an exhausted scan budget. |
+| Hook fails before returning a decision | Claude Code failure handling | On Claude Code v2.1.295+, the manifest requests blocking for prompt submission and pre-tool calls. Post-tool failures are not guaranteed to suppress the original result. |
 
 ## Storage on the device
 
@@ -51,7 +52,7 @@ The location is `~/.local/share/metascraper` on Linux, `~/Library/Application Su
 - **Tampering with the guard.** Agent writes to Claude Code settings (`.claude/settings*.json`, managed settings), installed plugins and MetaScraper's own plugin files need approval. If hooks are already off (`disableAllHooks`, or the plugin disabled in settings), the hooks cannot say so. MetaScraper's background monitor and MCP server check for this and tell Claude to warn the user.
 - **MetaScraper's own tools.** MCP tool paths are confined to the project, with symlinks resolved. They never touch `.git`, `.claude` or `.metascraper`, and outputs must be regular files, so `/dev/stdout` and settings files are refused.
 - **Network commands** are recognised in command position: curl and wget, DNS tools (`nslookup`, `dig`), sockets (`nc`, `socat`, `openssl s_client`, `/dev/tcp`), PowerShell (`iwr`, `Invoke-*`), database clients, cloud CLIs and mail tools. Path segments such as `src/mail/` do not count. In `strict` mode, restoring values into encoders or interpreters (`base64`, `xxd`, `python`, `node`…) also needs approval.
-- **Scan budget.** Each hook stops scanning after 15 s (prompts) or 40 s (tools) and fails closed, well inside Claude Code's hook timeouts. A hook timeout would let the original through, so it must never be reached. Strings over 4 MB are withheld rather than passed through. Recognisers use bounded repetition so crafted input cannot make them slow.
+- **Scan budget.** Each hook stops scanning after 15 s (prompts) or 40 s (tools) and fails closed, well inside Claude Code's hook timeouts. If the host terminates the hook before it returns a decision, the host controls what gets through. Strings over 4 MB are withheld rather than passed through. Recognisers use bounded repetition so crafted input cannot make them slow.
 - **Unknown tool shapes.** Fields of MCP and plugin tool results are scanned in full. Only built-in tools, whose result shapes are known, keep their path and enum fields untouched.
 - Commands that loosen protection (`allow`, lowering `mode`, changing `preset`) need an interactive terminal, which an agent's shell does not have.
 - Agent edits to `.metascraper/policy.json` need the user's approval.
@@ -59,6 +60,8 @@ The location is `~/.local/share/metascraper` on Linux, `~/Library/Application Su
 - `metascraper inspect` and the MCP tools return categories, field names and placeholders, never values.
 
 ## Out of scope and known limits
+
+- **Host-level failures.** A missing, disabled, crashed or timed-out hook cannot redact anything by itself. The [Claude Code hooks reference](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails) describes which events can block and on which versions. An unhandled post-tool failure can leave the original tool output visible to the model.
 
 - **A deliberately malicious local process.** Anything running as your user can read your files, including the vault key. MetaScraper prevents accidental and prompt-injected disclosure. It does not contain an adversary with a shell. For that boundary, add Claude Code permission deny rules and sandbox rules for the MetaScraper data directory and your settings. Sandbox file rules cover shell commands only, and permission rules cover the built-in tools:
 

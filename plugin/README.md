@@ -1,6 +1,6 @@
 # MetaScraper Privacy
 
-**Personal data never reaches the model.** MetaScraper is an on-device privacy layer for AI coding agents. Names, emails, government IDs, card numbers and credentials are replaced with placeholders before the agent sees them, and restored only on your machine when the agent acts. Photos lose their GPS position, owner names and device serial numbers before they are viewed or committed.
+**Reduce accidental disclosure to the model.** MetaScraper is an on-device privacy layer for AI coding agents. Detected names, emails, government IDs, card numbers and credentials are replaced with placeholders before the agent sees them, and restored only on your machine when the agent acts. Photos lose their GPS position, owner names and device serial numbers before they are viewed or committed.
 
 It ships as a Claude Code plugin. The core runs on a vendor-neutral event model, so the same modules also work through the `metascraper` CLI, git hooks and any MCP client.
 
@@ -33,7 +33,7 @@ It ships as a Claude Code plugin. The core runs on a vendor-neutral event model,
 /plugin install metascraper@meta-scraper
 ```
 
-Requires Node.js 20.11+. Nothing to `npm install`: the plugin ships pre-built bundles. Settings (mode, preset, always-protect terms, optional local Presidio URL) are asked for at install and can be changed in `/plugin`.
+Requires Node.js 20.11+. Blocking prompt submission or a tool call when its hook crashes or times out requires Claude Code v2.1.295+. A failed post-tool hook cannot guarantee the original result is withheld. See the [threat model](docs/THREAT-MODEL.md). Nothing to `npm install`: the plugin ships pre-built bundles. Settings (mode, preset, always-protect terms, optional local Presidio URL) are asked for at install and can be changed in `/plugin`.
 
 ### What the plugin adds
 
