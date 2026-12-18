@@ -96,6 +96,16 @@ export class Vault {
     return [...this.load().values()].map(({ t, e, ts }) => ({ token: t, entity: e, firstSeen: ts }));
   }
 
+  /** Every live token with its decrypted value. On-device only; never logged. */
+  pairs() {
+    const out = [];
+    for (const t of this.load().keys()) {
+      const value = this.resolve(t);
+      if (value !== undefined) out.push({ token: t, value });
+    }
+    return out;
+  }
+
   forget(token) {
     if (!this.load().has(token)) return false;
     fs.appendFileSync(this.file, `${JSON.stringify({ t: token, forget: true, ts: new Date().toISOString() })}\n`, { mode: 0o600 });

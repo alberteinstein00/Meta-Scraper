@@ -17,8 +17,8 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const MAX_FILES = 5000;
 const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next", "target", "vendor", ".cache", ".metascraper"]);
 
-export function context(project = process.cwd()) {
-  return createContext({ project: path.resolve(project) });
+export function context(project = process.cwd(), env = process.env) {
+  return createContext({ project: path.resolve(project), env });
 }
 
 /** Files under a path: git-tracked plus untracked-but-not-ignored when in a repo. */

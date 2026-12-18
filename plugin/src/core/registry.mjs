@@ -28,7 +28,7 @@ export const BUILTIN_MODULES = [pii, media];
 
 const RANK = { allow: 1, ask: 2, deny: 3 };
 
-export function createContext({ project = process.cwd(), session, env = process.env, policy } = {}) {
+export function createContext({ project = process.cwd(), session, env = process.env, policy, scanBudgetMs = 0 } = {}) {
   const home = homeDir(env);
   const resolvedPolicy = policy || loadPolicy({ project, env, home });
   let vault;
@@ -43,7 +43,7 @@ export function createContext({ project = process.cwd(), session, env = process.
       return (vault ||= new Vault({ home, project }));
     },
     get analyzer() {
-      return (analyzer ||= createAnalyzer(resolvedPolicy));
+      return (analyzer ||= createAnalyzer(resolvedPolicy, { budgetMs: scanBudgetMs }));
     },
     audit(event) {
       record(home, { session, project, ...event });

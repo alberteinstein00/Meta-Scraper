@@ -25,6 +25,14 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const INDEXED = new WeakMap();
+function withIndices(re) {
+  if (re.hasIndices) return re;
+  let d = INDEXED.get(re);
+  if (!d) INDEXED.set(re, (d = new RegExp(re.source, `${re.flags}d`)));
+  return d;
+}
+
 function compileUserRegex(spec) {
   if (spec instanceof RegExp) return spec;
   const m = /^\/(.+)\/([a-z]*)$/s.exec(spec);
@@ -36,7 +44,14 @@ function compileUserRegex(spec) {
   }
 }
 
-export function createAnalyzer(policy) {
+export class ScanBudgetError extends Error {
+  constructor(ms) {
+    super(`scan exceeded its ${Math.round(ms / 1000)} s budget`);
+    this.name = "ScanBudgetError";
+  }
+}
+
+export function createAnalyzer(policy, { budgetMs = 0 } = {}) {
   const recognizers = RECOGNIZERS.filter((r) => entityAction(policy, r.entity) !== "allow").map((r) => ({
     ...r,
     threshold: entityThreshold(policy, r.entity),
@@ -87,6 +102,15 @@ export function createAnalyzer(policy) {
 
   const external = [presidioEngine(policy.engines?.presidio)].filter(Boolean);
 
+  // Optional wall-clock budget for one process (the hook). Exceeding it throws,
+  // and the hook adapter fails closed: output withheld, prompt held back.
+  let deadline = null;
+  function checkpoint() {
+    if (!budgetMs) return;
+    deadline ??= Date.now() + budgetMs;
+    if (Date.now() > deadline) throw new ScanBudgetError(budgetMs);
+  }
+
   function analyze(text, { entities, extra = [] } = {}) {
     if (!text || typeof text !== "string") return [];
     const lower = text.toLowerCase();
@@ -119,19 +143,23 @@ export function createAnalyzer(policy) {
 
     for (const rec of recognizers) {
       if (rec.find) {
-        for (const f of rec.find(text)) consider(rec, f.start, f.end, f.score, f.entity);
+        checkpoint();
+        for (const f of rec.find(text, checkpoint)) consider(rec, f.start, f.end, f.score, f.entity);
         continue;
       }
+      checkpoint();
       for (const p of rec.patterns) {
-        p.re.lastIndex = 0;
-        for (const m of text.matchAll(p.re)) {
+        const re = p.group ? withIndices(p.re) : p.re;
+        re.lastIndex = 0;
+        for (const m of text.matchAll(re)) {
           let start = m.index;
           let end = start + m[0].length;
           if (p.group) {
-            const g = m[p.group];
-            if (!g) continue;
-            start = m.index + m[0].lastIndexOf(g);
-            end = start + g.length;
+            // Exact capture offsets (the `d` flag): the captured text can also
+            // appear elsewhere in the match, e.g. a password equal to the host.
+            const span = m.indices?.[p.group];
+            if (!span) continue;
+            [start, end] = span;
           }
           const sub = p.validate ? { ...rec, validate: (val, c, t) => p.validate(val) && (rec.validate ? rec.validate(val, c, t) : true) } : rec;
           consider(sub, start, end, p.score);

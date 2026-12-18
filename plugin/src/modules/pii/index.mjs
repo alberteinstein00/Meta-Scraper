@@ -20,9 +20,27 @@ import { countEntities, describeCounts } from "../../core/audit.mjs";
 import { pathIgnored, CATEGORIES } from "../../core/policy.mjs";
 import { mapStrings, collectStrings, deepMapAll } from "../../core/walk.mjs";
 import { gitIntent, outgoingAdditions } from "../../core/git.mjs";
+import { knownMatcher } from "../../core/known.mjs";
+import { deviceKey } from "../../core/keys.mjs";
+import { readSession, noteRestoredFile } from "../../core/session.mjs";
 
-const NETWORK_COMMAND =
-  /\b(?:curl|wget|nc|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|httpie|http|https|xh|gh|aws|gcloud|az|kubectl|doctl|heroku|vercel|netlify|fly|psql|mysql|mongo(?:sh)?|redis-cli|sendmail|mail|mutt)\b|https?:\/\/|\b(?:git\s+push|npm\s+publish|docker\s+push|pip\s+install|requests\.|fetch\(|axios|urllib|Invoke-WebRequest|Invoke-RestMethod)/i;
+// Programs that reach the network, matched only in command position (start of
+// the line or after a pipe, `;`, `&&`, `$(`, a backtick, `sudo`, `env`, `xargs`…)
+// so path segments such as src/mail/ do not count.
+const NETWORK_PROGRAMS =
+  "curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|rsync|ftp|lftp|tftp|httpie|http|https|xh|websocat|grpcurl|gh|aws|gcloud|gsutil|az|kubectl|doctl|heroku|vercel|netlify|fly|flyctl|psql|mysql|mongo|mongosh|redis-cli|sqlcmd|sendmail|mail|mailx|mutt|swaks|msmtp|nslookup|dig|host|drill|ping|ping6|traceroute|tracepath|mtr|whois|nmap|openssl|ldapsearch|mosquitto_pub|iwr|irm|wsl|Invoke-WebRequest|Invoke-RestMethod|Test-NetConnection|Send-MailMessage|Resolve-DnsName|Start-BitsTransfer|certutil|bitsadmin";
+const NETWORK_COMMAND = new RegExp(
+  String.raw`(?:^|[;&|({` +
+    "`" +
+    String.raw`\n]|\$\(|\b(?:sudo|env|exec|xargs|nohup|time|timeout\s+\S+|command|builtin)\s)\s*(?:\S+=\S*\s+)*(?:[\w./-]*/)?(?:${NETWORK_PROGRAMS})(?:\.exe)?(?=\s|$|[;&|)])` +
+    String.raw`|\b(?!file:)[a-z][a-z0-9+.-]*:\/\/(?!localhost\b|127\.|\[::1\])` +
+    String.raw`|\b(?:git\s+push|npm\s+publish|yarn\s+publish|pnpm\s+publish|docker\s+push|pip3?\s+install|requests\.|fetch\(|axios|urllib|http\.client|socket\.|net\.connect|Net\.WebClient|dns\.resolve)|/dev/(?:tcp|udp)/`,
+  "i",
+);
+// Commands that transform data (encode, compress, reverse) can disguise a
+// restored value from the output scan; strict mode holds them for approval.
+const ENCODER_COMMAND =
+  /(?:^|[;&|(`\s])(?:base64|base32|basenc|xxd|od|hexdump|rev|uuencode|gzip|bzip2|xz|zstd|openssl|gpg|python3?|node|perl|ruby|php|awk|tr|iconv)(?=\s|$|[;&|)])/i;
 const MAX_MENTION_BYTES = 2 * 1024 * 1024;
 
 export const TOKEN_GUIDE = (
@@ -57,12 +75,63 @@ function mentionedFiles(text, project) {
   return files;
 }
 
+// Best-effort input check. Shell globs and quoting make string matching
+// bypassable, so protectOutput also withholds any result that carries vault
+// records or the device key, whatever command produced it.
+const SELF_NAMES = ["metascraper", "device.key"];
+function globMatchesSelf(token) {
+  const literal = token.replace(/[*?[\]{}]/g, "");
+  if (literal.length < 3) return false;
+  let re;
+  try {
+    re = new RegExp(
+      `^${token
+        .replace(/[.+^$()|\\]/g, "\\$&")
+        .replace(/\*/g, ".*")
+        .replace(/\?/g, ".")
+        .replace(/\{([^}]*)\}/g, (m, alts) => `(?:${alts.split(",").join("|")})`)}$`,
+      "i",
+    );
+  } catch {
+    return false;
+  }
+  // device.key only counts when the glob names it (dev*), so certs/*.key is fine.
+  return SELF_NAMES.some((n) => re.test(n) && (n !== "device.key" || /dev/i.test(literal)));
+}
+
 function selfReference(ctx, strings) {
   const home = ctx.home;
-  return strings.some(
-    (s) => s.includes(home) || /metascraper[\\/]+(?:vaults|device\.key|audit)/i.test(s) || (/\bdevice\.key\b/.test(s) && /metascraper/i.test(s)),
-  );
+  return strings.some((raw) => {
+    const s = raw.replace(/["'\\]/g, "");
+    if (raw.includes(home) || s.includes(home)) return true;
+    if (/metascraper[\\/]+(?:vaults|device\.key|audit|state)/i.test(s) || (/\bdevice\.key\b/.test(s) && /metascraper/i.test(s))) return true;
+    // Shell globs that expand to MetaScraper's directory or key (meta*, metascrape?).
+    return s.split(/[\s/=;&|()<>,:]+/).some((tok) => /[*?[{]/.test(tok) && globMatchesSelf(tok));
+  });
 }
+
+function leaksSelf(ctx, text) {
+  if (/"t":"PII_[A-Z0-9_]+_[0-9a-f]{8}","e":"[A-Z0-9_]+","c":"/.test(text)) return true;
+  const key = selfKeyForms(ctx);
+  return key.some((k) => text.includes(k));
+}
+
+const keyForms = new Map();
+function selfKeyForms(ctx) {
+  if (keyForms.has(ctx.home)) return keyForms.get(ctx.home);
+  let forms = [];
+  try {
+    const key = deviceKey(ctx.home, ctx.env);
+    forms = [key.toString("base64"), key.toString("hex"), key.toString("hex").toUpperCase(), key.toString("base64url")];
+  } catch {
+    /* no key yet: nothing to leak */
+  }
+  keyForms.set(ctx.home, forms);
+  return forms;
+}
+
+const restoredFileMentioned = (ctx, command) =>
+  readSession(ctx.home, ctx.session).restoredFiles.some((f) => command.includes(f) || command.includes(path.basename(f)));
 
 const pii = {
   id: "pii",
@@ -154,6 +223,8 @@ function protectInput(ev, ctx) {
   if (tool.category === "network" || tool.category === "mcp") {
     // Egress: tokens stay tokens; raw personal data is refused.
     const findings = strings.flatMap((s) => scan(ctx, s));
+    const known = knownMatcher(ctx.vault.pairs());
+    for (const s of strings) for (const k of known.find(s)) findings.push({ entity: k.token.replace(/^PII_|_[0-9a-f]{8}$/g, ""), start: k.start, end: k.end });
     if (!findings.length) return null;
     const counts = countEntities(findings);
     const enforce = ctx.policy.mode !== "monitor" && ctx.policy.egress?.action !== "warn";
@@ -165,9 +236,20 @@ function protectInput(ev, ctx) {
     };
   }
 
-  if (!ctx.policy.restoreOnWrite || tool.category === "agent") return null;
+  const command = tool.category === "exec" ? String(tool.input?.command || "") : "";
+  const network = command && NETWORK_COMMAND.test(command);
+  const strict = ctx.policy.mode === "strict";
+  const holdLaundered = () =>
+    network && ctx.policy.mode !== "monitor" && restoredFileMentioned(ctx, command)
+      ? {
+          decision: "ask",
+          reason: "This network command uses a file that MetaScraper restored real personal data into during this session. MetaScraper needs your approval.",
+        }
+      : null;
+
+  if (!ctx.policy.restoreOnWrite || tool.category === "agent") return holdLaundered();
   const tokens = new Set(strings.flatMap((s) => s.match(TOKEN_RE) || []));
-  if (!tokens.size) return null;
+  if (!tokens.size) return holdLaundered();
   let restored = 0;
   const unknown = new Set();
   const input = deepMapAll(tool.input, (s) => {
@@ -176,19 +258,33 @@ function protectInput(ev, ctx) {
     r.unknown.forEach((u) => unknown.add(u));
     return r.text;
   });
-  if (!restored) return null;
+  if (!restored) return holdLaundered();
   ctx.audit({ module: "pii", surface: "restore", tool: tool.name, action: "restore", restored });
+  if (tool.category === "write" && target) {
+    try {
+      noteRestoredFile(ctx.home, ctx.session, path.resolve(ev.cwd || ctx.project, target));
+    } catch {
+      /* best effort */
+    }
+  }
   const out = { input, notice: `MetaScraper restored ${restored} placeholder${restored === 1 ? "" : "s"} on-device for ${tool.name}.` };
-  if (tool.category === "exec" && NETWORK_COMMAND.test(String(tool.input?.command || ""))) {
-    const strict = ctx.policy.mode === "strict";
+  if (network) {
     out.decision = strict ? "deny" : "ask";
     out.reason = strict
       ? "MetaScraper (strict mode) blocked a network command that would include restored personal data."
       : `This command may send ${restored} restored personal value${restored === 1 ? "" : "s"} over the network. MetaScraper needs your approval.`;
     if (strict) delete out.input;
+  } else if (strict && tool.category === "exec" && ENCODER_COMMAND.test(command)) {
+    out.decision = "ask";
+    out.reason = `This command transforms ${restored} restored personal value${restored === 1 ? "" : "s"} (encoding or scripting). MetaScraper (strict mode) needs your approval.`;
   }
   return out;
 }
+
+// Built-in tools have known result shapes whose path/enum fields must survive
+// unchanged; for anything else (MCP, plugins, unknown tools) every string is
+// scanned.
+const SHAPED = new Set(["read", "write", "search", "exec", "agent"]);
 
 async function protectOutput(ev, ctx) {
   const { tool } = ev;
@@ -197,22 +293,53 @@ async function protectOutput(ev, ctx) {
   if (file && pathIgnored(ctx.policy, file, ctx.project)) return null;
   const all = [];
   const monitor = ctx.policy.mode === "monitor";
+  let oversized = false;
+  const walk = {
+    trustShape: SHAPED.has(tool.category),
+    oversize: (s) => {
+      if (monitor) return s;
+      oversized = true;
+      return `[MetaScraper withheld ${(s.length / 1048576).toFixed(1)} MB of output: too large to scan]`;
+    },
+  };
+
   // Analyze every string first (engines may be async), then rewrite.
   const strings = [];
-  mapStrings(tool.output, (s) => void strings.push(s));
+  mapStrings(tool.output, (s) => void strings.push(s), walk);
+  if (!monitor && strings.some((s) => leaksSelf(ctx, s))) {
+    ctx.audit({ module: "pii", surface: "tool", tool: tool.name, action: "withhold", reason: "vault-access" });
+    return {
+      output: mapStrings(tool.output, () => "[MetaScraper withheld this output: it contains MetaScraper vault or key material]", walk),
+      notice: `MetaScraper withheld ${tool.name} output that contained its own vault or key material.`,
+    };
+  }
   const results = new Map();
   for (const s of strings) if (!results.has(s)) results.set(s, await ctx.analyzer.analyzeAsync(s));
-  const output = mapStrings(tool.output, (s) => {
-    const findings = (results.get(s) || []).map((f) => ({ ...f }));
-    if (!findings.length) return undefined;
-    all.push(...findings);
-    return monitor ? undefined : redact(ctx, s, findings);
-  });
-  if (!all.length) return null;
+  const known = knownMatcher(ctx.vault.pairs());
+  let knownHits = 0;
+  const output = mapStrings(
+    tool.output,
+    (s) => {
+      const findings = (results.get(s) || []).map((f) => ({ ...f }));
+      all.push(...findings);
+      if (monitor) return undefined;
+      let next = findings.length ? redact(ctx, s, findings) : s;
+      // Values already in the vault, raw or encoded, that the detector missed.
+      const k = known.replace(next);
+      if (k.count) {
+        knownHits += k.count;
+        next = k.text;
+      }
+      return next === s ? undefined : next;
+    },
+    walk,
+  );
+  if (!all.length && !knownHits && !oversized) return null;
   const counts = countEntities(all);
-  ctx.audit({ module: "pii", surface: "tool", tool: tool.name, action: monitor ? "detect" : "redact", counts });
-  if (monitor) return { notice: `MetaScraper detected ${describeCounts(counts)} in ${tool.name} output (monitor mode).` };
-  return { output, notice: `MetaScraper protected ${describeCounts(counts)} in ${tool.name} output.` };
+  ctx.audit({ module: "pii", surface: "tool", tool: tool.name, action: monitor ? "detect" : "redact", counts, known: knownHits || undefined });
+  if (monitor) return all.length ? { notice: `MetaScraper detected ${describeCounts(counts)} in ${tool.name} output (monitor mode).` } : null;
+  const what = [describeCounts(counts), knownHits ? `${knownHits} previously protected value${knownHits === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  return { output, notice: what ? `MetaScraper protected ${what} in ${tool.name} output.` : `MetaScraper withheld oversized ${tool.name} output.` };
 }
 
 /** Stops credentials leaving the machine in a commit or push. */
@@ -227,7 +354,7 @@ function gitGuard(ev, ctx) {
     let text = add.text;
     if (add.untracked) {
       try {
-        const full = path.join(cwd, add.file);
+        const full = add.abs || path.join(cwd, add.file);
         if (fs.statSync(full).size > MAX_MENTION_BYTES) continue;
         text = fs.readFileSync(full, "utf8");
         if (text.includes("\0")) continue;

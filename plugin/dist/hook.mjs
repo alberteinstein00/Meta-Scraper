@@ -8,8 +8,8 @@ var __require = /* @__PURE__ */ ((x2) => typeof require < "u" ? require : typeof
 });
 
 // src/adapters/claude-code.mjs
-import fs8 from "node:fs";
-import path9 from "node:path";
+import fs9 from "node:fs";
+import path10 from "node:path";
 
 // src/core/policy.mjs
 import path2 from "node:path";
@@ -30,9 +30,14 @@ function ensureDir(dir) {
 function projectId(dir) {
   return crypto.createHash("sha256").update(path.resolve(dir)).digest("hex").slice(0, 16);
 }
-function readJson(file, fallback) {
+function writeFileAtomic(file2, data, mode = 384) {
+  ensureDir(path.dirname(file2));
+  let tmp = `${file2}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, data, { mode }), fs.renameSync(tmp, file2);
+}
+function readJson(file2, fallback) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(file2, "utf8"));
   } catch {
     return fallback;
   }
@@ -125,9 +130,9 @@ function globToRegExp(glob) {
   }
   return new RegExp(`(^|/)${re2}$`);
 }
-function pathIgnored(policy, file, project) {
-  if (!file || !policy.ignorePaths?.length) return !1;
-  let rel = path2.relative(project || process.cwd(), file).split(path2.sep).join("/");
+function pathIgnored(policy, file2, project) {
+  if (!file2 || !policy.ignorePaths?.length) return !1;
+  let rel = path2.relative(project || process.cwd(), file2).split(path2.sep).join("/");
   return policy.ignorePaths.some((g2) => globToRegExp(g2).test(rel));
 }
 
@@ -148,18 +153,18 @@ function deviceKey(home, env = process.env) {
     return key2;
   }
   if (cache.has(home)) return cache.get(home);
-  let file = path3.join(ensureDir(home), "device.key"), key;
+  let file2 = path3.join(ensureDir(home), "device.key"), key;
   try {
-    key = fs2.readFileSync(file);
+    key = fs2.readFileSync(file2);
   } catch {
     let fresh = crypto2.randomBytes(32);
     try {
-      fs2.writeFileSync(file, fresh, { mode: 384, flag: "wx" }), key = fresh;
+      fs2.writeFileSync(file2, fresh, { mode: 384, flag: "wx" }), key = fresh;
     } catch {
-      key = fs2.readFileSync(file);
+      key = fs2.readFileSync(file2);
     }
   }
-  if (key.length !== 32) throw new Error(`Corrupt device key at ${file}`);
+  if (key.length !== 32) throw new Error(`Corrupt device key at ${file2}`);
   return cache.set(home, key), key;
 }
 function subkey(key, label) {
@@ -222,6 +227,15 @@ var Vault = class {
   list() {
     return [...this.load().values()].map(({ t: t2, e: e2, ts }) => ({ token: t2, entity: e2, firstSeen: ts }));
   }
+  /** Every live token with its decrypted value. On-device only; never logged. */
+  pairs() {
+    let out = [];
+    for (let t2 of this.load().keys()) {
+      let value = this.resolve(t2);
+      value !== void 0 && out.push({ token: t2, value });
+    }
+    return out;
+  }
   forget(token) {
     return this.load().has(token) ? (fs3.appendFileSync(this.file, `${JSON.stringify({ t: token, forget: !0, ts: (/* @__PURE__ */ new Date()).toISOString() })}
 `, { mode: 384 }), this.entries.delete(token), !0) : !1;
@@ -244,14 +258,14 @@ function auditFile(home, date = /* @__PURE__ */ new Date()) {
 }
 function record(home, event) {
   try {
-    let file = auditFile(home);
-    ensureDir(path5.dirname(file));
+    let file2 = auditFile(home);
+    ensureDir(path5.dirname(file2));
     let entry = {
       ts: (/* @__PURE__ */ new Date()).toISOString(),
       ...event,
       project: event.project ? { id: projectId(event.project), name: path5.basename(event.project) } : void 0
     };
-    fs4.appendFileSync(file, `${JSON.stringify(entry)}
+    fs4.appendFileSync(file2, `${JSON.stringify(entry)}
 `, { mode: 384 });
   } catch {
   }
@@ -3127,21 +3141,30 @@ var ENTITY_INFO = {
     id: "phone",
     entity: "PHONE",
     context: ["phone", "tel", "telephone", "mobile", "cell", "call", "fax", "whatsapp", "sms", "contact"],
-    find(text) {
-      let out = [];
-      for (let country2 of ["US", "GB"]) {
-        let found;
-        try {
-          found = findNumbers2(text, { defaultCountry: country2, v2: !0 });
-        } catch {
-          continue;
+    find(text, checkpoint = () => {
+    }) {
+      let out = [], seen = /* @__PURE__ */ new Set();
+      for (let base = 0; base < text.length || base === 0; base += 16384) {
+        checkpoint();
+        let part = text.slice(base, base + 16384 + 48);
+        for (let country2 of ["US", "GB"]) {
+          let found;
+          try {
+            found = findNumbers2(part, { defaultCountry: country2, v2: !0 });
+          } catch {
+            continue;
+          }
+          for (let f2 of found) {
+            let start = base + f2.startsAt, end = base + f2.endsAt;
+            if (seen.has(`${start}:${end}`)) continue;
+            seen.add(`${start}:${end}`);
+            let raw = text.slice(start, end), d2 = digits(raw);
+            if (!f2.number.isValid() || d2.length < 7) continue;
+            let formatted = /[\s().+-]/.test(raw);
+            /^(?:1)?\d{3}55501\d\d$/.test(d2) || out.push({ start, end, score: formatted ? 0.6 : 0.3 });
+          }
         }
-        for (let f2 of found) {
-          let raw = text.slice(f2.startsAt, f2.endsAt), d2 = digits(raw);
-          if (!f2.number.isValid() || d2.length < 7) continue;
-          let formatted = /[\s().+-]/.test(raw);
-          /^(?:1)?\d{3}55501\d\d$/.test(d2) || out.push({ start: f2.startsAt, end: f2.endsAt, score: formatted ? 0.6 : 0.3 });
-        }
+        if (base + 16384 >= text.length) break;
       }
       return out;
     }
@@ -3520,7 +3543,7 @@ var ENTITY_INFO = {
     entity: "PASSWORD",
     patterns: [
       {
-        re: /\b(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|passphrase|secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?key|encryption[_-]?key|token)(?:[_-][A-Za-z0-9]+)*["']?\s*(?:[:=]|:=|=>)\s*["'`]?([^\s"'`,;)}\]]{8,200})/gi,
+        re: /\b(?:[A-Za-z0-9]{1,24}[_-]){0,4}(?:password|passwd|pwd|passphrase|secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?key|encryption[_-]?key|token)(?:[_-][A-Za-z0-9]{1,24}){0,4}["']?\s*(?:[:=]|:=|=>)\s*["'`]?([^\s"'`,;)}\]]{8,200})/gi,
         score: 0.75,
         group: 1
       }
@@ -3593,6 +3616,12 @@ var CONTEXT_BOOST = 0.35, BEFORE = 80, AFTER = 40, BUILTIN_ALLOW = [
 function escapeRe(s2) {
   return s2.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+var INDEXED = /* @__PURE__ */ new WeakMap();
+function withIndices(re2) {
+  if (re2.hasIndices) return re2;
+  let d2 = INDEXED.get(re2);
+  return d2 || INDEXED.set(re2, d2 = new RegExp(re2.source, `${re2.flags}d`)), d2;
+}
 function compileUserRegex(spec) {
   if (spec instanceof RegExp) return spec;
   let m2 = /^\/(.+)\/([a-z]*)$/s.exec(spec);
@@ -3603,7 +3632,12 @@ function compileUserRegex(spec) {
     return null;
   }
 }
-function createAnalyzer(policy) {
+var ScanBudgetError = class extends Error {
+  constructor(ms) {
+    super(`scan exceeded its ${Math.round(ms / 1e3)} s budget`), this.name = "ScanBudgetError";
+  }
+};
+function createAnalyzer(policy, { budgetMs = 0 } = {}) {
   let recognizers = RECOGNIZERS.filter((r2) => entityAction(policy, r2.entity) !== "allow").map((r2) => ({
     ...r2,
     threshold: entityThreshold(policy, r2.entity),
@@ -3639,7 +3673,11 @@ function createAnalyzer(policy) {
     let re2 = compileUserRegex(a2);
     re2 ? allowRe.push(re2) : typeof a2 == "string" && allowLiteral.add(a2.toLowerCase());
   }
-  let allowed = (value) => allowLiteral.has(value.toLowerCase()) || allowRe.some((re2) => re2.test(value)), external = [presidioEngine(policy.engines?.presidio)].filter(Boolean);
+  let allowed = (value) => allowLiteral.has(value.toLowerCase()) || allowRe.some((re2) => re2.test(value)), external = [presidioEngine(policy.engines?.presidio)].filter(Boolean), deadline = null;
+  function checkpoint() {
+    if (budgetMs && (deadline ??= Date.now() + budgetMs, Date.now() > deadline))
+      throw new ScanBudgetError(budgetMs);
+  }
   function analyze(text, { entities, extra = [] } = {}) {
     if (!text || typeof text != "string") return [];
     let lower = text.toLowerCase(), tokens = [...text.matchAll(TOKEN_RE)].map((m2) => [m2.index, m2.index + m2[0].length]), inToken = (s2, e2) => tokens.some(([a2, b2]) => s2 < b2 && e2 > a2), candidates = [], consider = (rec, start, end, score, entity = rec.entity) => {
@@ -3659,17 +3697,20 @@ function createAnalyzer(policy) {
     };
     for (let rec of recognizers) {
       if (rec.find) {
-        for (let f2 of rec.find(text)) consider(rec, f2.start, f2.end, f2.score, f2.entity);
+        checkpoint();
+        for (let f2 of rec.find(text, checkpoint)) consider(rec, f2.start, f2.end, f2.score, f2.entity);
         continue;
       }
+      checkpoint();
       for (let p2 of rec.patterns) {
-        p2.re.lastIndex = 0;
-        for (let m2 of text.matchAll(p2.re)) {
+        let re2 = p2.group ? withIndices(p2.re) : p2.re;
+        re2.lastIndex = 0;
+        for (let m2 of text.matchAll(re2)) {
           let start = m2.index, end = start + m2[0].length;
           if (p2.group) {
-            let g2 = m2[p2.group];
-            if (!g2) continue;
-            start = m2.index + m2[0].lastIndexOf(g2), end = start + g2.length;
+            let span = m2.indices?.[p2.group];
+            if (!span) continue;
+            [start, end] = span;
           }
           let sub = p2.validate ? { ...rec, validate: (val, c2, t2) => p2.validate(val) && (rec.validate ? rec.validate(val, c2, t2) : !0) } : rec;
           consider(sub, start, end, p2.score);
@@ -3703,8 +3744,8 @@ function applyRedactions(text, findings, { vault, replacement = "token" } = {}) 
 }
 
 // src/modules/pii/index.mjs
-import fs5 from "node:fs";
-import path7 from "node:path";
+import fs6 from "node:fs";
+import path8 from "node:path";
 
 // src/core/walk.mjs
 var STRUCTURAL_KEYS = /* @__PURE__ */ new Set([
@@ -3726,21 +3767,22 @@ var STRUCTURAL_KEYS = /* @__PURE__ */ new Set([
   "agentId",
   "tool_use_id",
   "media_type"
-]), MAX_STRING = 4 * 1024 * 1024;
-function looksBinary(key, value, parent) {
-  return !!(value.length > 512 && /^[A-Za-z0-9+/=\r\n]+$/.test(value.slice(0, 512)) && (key === "data" || key === "base64" || parent?.type === "image" || parent?.isImage));
+]), MAX_SCAN = 4 * 1024 * 1024, BASE64 = /^(?:data:[\w.+/-]+;base64,)?[A-Za-z0-9+/\r\n]+={0,2}\s*$/;
+function isImagePayload(key, value, parent) {
+  return value.length <= 512 || !(key === "data" || key === "base64" || parent?.type === "image" || parent?.isImage) ? !1 : BASE64.test(value);
 }
-function mapStrings(value, fn, key = null, parent = null) {
-  if (typeof value == "string") {
-    if (key && STRUCTURAL_KEYS.has(key) || value.length > MAX_STRING || looksBinary(key, value, parent)) return value;
+function mapStrings(value, fn, options = {}, key = null, parent = null) {
+  if ((typeof options == "string" || options === null) && (options = {}), typeof value == "string") {
+    if (options.trustShape && key && STRUCTURAL_KEYS.has(key) || isImagePayload(key, value, parent)) return value;
+    if (value.length > MAX_SCAN) return options.oversize ? options.oversize(value) : value;
     let next = fn(value, key, parent);
     return next === void 0 ? value : next;
   }
-  if (Array.isArray(value)) return value.map((v2) => mapStrings(v2, fn, key, parent));
+  if (Array.isArray(value)) return value.map((v2) => mapStrings(v2, fn, options, key, parent));
   if (value && typeof value == "object") {
-    if (value.isImage === !0) return value;
+    if (options.trustShape && value.isImage === !0 && typeof value.stdout == "string" && BASE64.test(value.stdout)) return value;
     let out = {};
-    for (let [k2, v2] of Object.entries(value)) out[k2] = mapStrings(v2, fn, k2, value);
+    for (let [k2, v2] of Object.entries(value)) out[k2] = mapStrings(v2, fn, options, k2, value);
     return out;
   }
   return value;
@@ -3765,9 +3807,9 @@ function git(cwd, args) {
 var SPLIT = /\s*(?:&&|\|\||;|\n)\s*/;
 function gitIntent(command) {
   if (!command || !/\bgit\b/.test(command)) return null;
-  let parts = command.split(SPLIT), has = (re2) => parts.some((p2) => re2.test(p2)), commit = has(/^(?:\S+=\S+\s+)*git(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+commit\b/), push = has(/^(?:\S+=\S+\s+)*git(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b/);
+  let parts = command.split(SPLIT), has = (re2) => parts.some((p2) => re2.test(p2)), G2 = String.raw`\bgit(?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+--(?:git-dir|work-tree)(?:=|\s+)\S+)*\s+`, commit = has(new RegExp(String.raw`^(?:\S+=\S+\s+)*(?:sudo\s+)?` + G2 + String.raw`commit\b`)), push = has(new RegExp(String.raw`^(?:\S+=\S+\s+)*(?:sudo\s+)?` + G2 + String.raw`push\b`));
   if (!commit && !push) return null;
-  let addsAll = has(/\bgit\s+add\b/) || has(/\bgit\s+commit\b.*\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b/) || has(/\bgit\s+commit\b.*--all\b/), dirMatch = /\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/.exec(command) || /^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*&&/.exec(command), dir = dirMatch ? dirMatch[1].replace(/^["']|["']$/g, "") : null;
+  let addsAll = has(new RegExp(`${G2}(?:add|stage)\\b`)) || has(new RegExp(`${G2}commit\\b.*\\s-(?:[a-zA-Z]*a[a-zA-Z]*)\\b`)) || has(new RegExp(`${G2}commit\\b.*--all\\b`)), dirMatch = /\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/.exec(command) || /^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*&&/.exec(command), dir = dirMatch ? dirMatch[1].replace(/^["']|["']$/g, "") : null;
   return { commit, push, addsAll, dir };
 }
 function repoRoot(cwd) {
@@ -3790,24 +3832,108 @@ function outgoingAdditions(cwd, intent) {
   let diffs = [];
   if (intent.commit && (diffs.push(git(root, ["diff", "--cached", "-U0", "--no-color", "--no-ext-diff"])), intent.addsAll && diffs.push(git(root, ["diff", "-U0", "--no-color", "--no-ext-diff"]))), intent.push) {
     let upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
-    upstream && diffs.push(git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", `${upstream.trim()}...HEAD`]));
+    upstream ? diffs.push(git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", `${upstream.trim()}...HEAD`])) : diffs.push(git(root, ["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=", "HEAD", "--not", "--remotes"]));
   }
   let additions = [];
   for (let diff of diffs.filter(Boolean)) {
-    let file = null, line = 0;
+    let file2 = null, line = 0;
     for (let l2 of diff.split(`
 `))
-      l2.startsWith("+++ ") ? file = l2.slice(4).replace(/^b\//, "") : l2.startsWith("@@") ? line = +(/\+(\d+)/.exec(l2)?.[1] || 0) - 1 : l2.startsWith("+") && file ? additions.push({ file, line: ++line, text: l2.slice(1) }) : l2.startsWith("-") || line++;
+      l2.startsWith("+++ ") ? file2 = l2.slice(4).replace(/^b\//, "") : l2.startsWith("@@") ? line = +(/\+(\d+)/.exec(l2)?.[1] || 0) - 1 : l2.startsWith("+") && file2 ? additions.push({ file: file2, line: ++line, text: l2.slice(1) }) : l2.startsWith("-") || line++;
   }
   if (intent.commit && intent.addsAll) {
     let untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
-    for (let f2 of (untracked || "").split("\0").filter(Boolean)) additions.push({ file: f2, untracked: !0 });
+    for (let f2 of (untracked || "").split("\0").filter(Boolean)) additions.push({ file: f2, abs: path6.join(root, f2), untracked: !0 });
   }
   return additions;
 }
 
+// src/core/known.mjs
+function base64Cores(buf) {
+  let cores = [];
+  for (let k2 = 0; k2 < 3; k2++) {
+    let core = Buffer.concat([Buffer.alloc(k2), buf]).toString("base64").slice(Math.ceil(8 * k2 / 6), Math.floor(8 * (k2 + buf.length) / 6));
+    if (core.length >= 6) {
+      cores.push(core);
+      let url = core.replace(/\+/g, "-").replace(/\//g, "_");
+      url !== core && cores.push(url);
+    }
+  }
+  return cores;
+}
+function variantsOf(value) {
+  let out = /* @__PURE__ */ new Set([value]);
+  if (value.length < 4) return out;
+  let buf = Buffer.from(value, "utf8");
+  for (let c2 of base64Cores(buf)) out.add(c2);
+  let hex = buf.toString("hex");
+  out.add(hex), out.add(hex.toUpperCase()), out.add([...value].reverse().join(""));
+  let enc = encodeURIComponent(value);
+  return enc !== value && out.add(enc), out;
+}
+function knownMatcher(pairs) {
+  let index = /* @__PURE__ */ new Map();
+  for (let { token, value } of pairs)
+    if (!(!value || value.length < 4))
+      for (let v2 of variantsOf(value)) {
+        if (v2.length < 4) continue;
+        let head = v2.slice(0, Math.min(6, v2.length)), list = index.get(head);
+        list || index.set(head, list = []), list.push({ v: v2, token });
+      }
+  let lengths = [...new Set([...index.keys()].map((h2) => h2.length))].sort((a2, b2) => b2 - a2);
+  function find(text) {
+    let spans = [];
+    if (!index.size || typeof text != "string") return spans;
+    for (let i2 = 0; i2 < text.length; ) {
+      let best = null;
+      for (let n2 of lengths) {
+        let list = index.get(text.slice(i2, i2 + n2));
+        if (list)
+          for (let c2 of list) (!best || c2.v.length > best.v.length) && text.startsWith(c2.v, i2) && (best = c2);
+      }
+      best ? (spans.push({ start: i2, end: i2 + best.v.length, token: best.token }), i2 += best.v.length) : i2++;
+    }
+    return spans;
+  }
+  function replace(text) {
+    let spans = find(text);
+    if (!spans.length) return { text, count: 0 };
+    let out = "", last = 0;
+    for (let s2 of spans)
+      out += text.slice(last, s2.start) + s2.token, last = s2.end;
+    return { text: out + text.slice(last), count: spans.length };
+  }
+  return { find, replace, size: index.size };
+}
+
+// src/core/session.mjs
+import fs5 from "node:fs";
+import path7 from "node:path";
+function file(home, session) {
+  let id = String(session || "default").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80);
+  return path7.join(home, "state", "sessions", `${id}.json`);
+}
+function readSession(home, session) {
+  try {
+    return JSON.parse(fs5.readFileSync(file(home, session), "utf8"));
+  } catch {
+    return { restoredFiles: [] };
+  }
+}
+function noteRestoredFile(home, session, target) {
+  let state = readSession(home, session);
+  if (!state.restoredFiles.includes(target)) {
+    state.restoredFiles = [...state.restoredFiles, target].slice(-500);
+    let f2 = file(home, session);
+    ensureDir(path7.dirname(f2)), writeFileAtomic(f2, JSON.stringify(state));
+  }
+}
+
 // src/modules/pii/index.mjs
-var NETWORK_COMMAND = /\b(?:curl|wget|nc|ncat|netcat|telnet|ssh|scp|sftp|rsync|ftp|httpie|http|https|xh|gh|aws|gcloud|az|kubectl|doctl|heroku|vercel|netlify|fly|psql|mysql|mongo(?:sh)?|redis-cli|sendmail|mail|mutt)\b|https?:\/\/|\b(?:git\s+push|npm\s+publish|docker\s+push|pip\s+install|requests\.|fetch\(|axios|urllib|Invoke-WebRequest|Invoke-RestMethod)/i, MAX_MENTION_BYTES = 2 * 1024 * 1024, TOKEN_GUIDE = (policy) => `MetaScraper privacy guard is active (mode: ${policy.mode}, preset: ${policy.preset}). Personal data and credentials in prompts and tool results are replaced on this device with placeholders such as PII_EMAIL_3f9a1c2b before you see them.
+var NETWORK_PROGRAMS = "curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|rsync|ftp|lftp|tftp|httpie|http|https|xh|websocat|grpcurl|gh|aws|gcloud|gsutil|az|kubectl|doctl|heroku|vercel|netlify|fly|flyctl|psql|mysql|mongo|mongosh|redis-cli|sqlcmd|sendmail|mail|mailx|mutt|swaks|msmtp|nslookup|dig|host|drill|ping|ping6|traceroute|tracepath|mtr|whois|nmap|openssl|ldapsearch|mosquitto_pub|iwr|irm|wsl|Invoke-WebRequest|Invoke-RestMethod|Test-NetConnection|Send-MailMessage|Resolve-DnsName|Start-BitsTransfer|certutil|bitsadmin", NETWORK_COMMAND = new RegExp(
+  String.raw`(?:^|[;&|({` + "`" + String.raw`\n]|\$\(|\b(?:sudo|env|exec|xargs|nohup|time|timeout\s+\S+|command|builtin)\s)\s*(?:\S+=\S*\s+)*(?:[\w./-]*/)?(?:${NETWORK_PROGRAMS})(?:\.exe)?(?=\s|$|[;&|)])` + String.raw`|\b(?!file:)[a-z][a-z0-9+.-]*:\/\/(?!localhost\b|127\.|\[::1\])` + String.raw`|\b(?:git\s+push|npm\s+publish|yarn\s+publish|pnpm\s+publish|docker\s+push|pip3?\s+install|requests\.|fetch\(|axios|urllib|http\.client|socket\.|net\.connect|Net\.WebClient|dns\.resolve)|/dev/(?:tcp|udp)/`,
+  "i"
+), ENCODER_COMMAND = /(?:^|[;&|(`\s])(?:base64|base32|basenc|xxd|od|hexdump|rev|uuencode|gzip|bzip2|xz|zstd|openssl|gpg|python3?|node|perl|ruby|php|awk|tr|iconv)(?=\s|$|[;&|)])/i, MAX_MENTION_BYTES = 2 * 1024 * 1024, TOKEN_GUIDE = (policy) => `MetaScraper privacy guard is active (mode: ${policy.mode}, preset: ${policy.preset}). Personal data and credentials in prompts and tool results are replaced on this device with placeholders such as PII_EMAIL_3f9a1c2b before you see them.
 - Treat each placeholder as the value it stands for and copy it exactly. Placeholders are restored to the real values on the user's device when you edit or write files or run local commands, so files and programs keep working with real data.
 - Never guess, reconstruct, or ask for the original values, and never try to read MetaScraper's vault or key files.
 - Do not paste placeholders into web searches or remote services expecting real values; they are deliberately not restored there.
@@ -3822,22 +3948,52 @@ function redact(ctx, text, findings) {
 function mentionedFiles(text, project) {
   let files = [];
   for (let m2 of text.matchAll(/(?:^|\s)@("[^"]+"|[^\s,;]+)/g)) {
-    let raw = m2[1].replace(/^"|"$/g, "").replace(/#L?\d+(?:-\d+)?$/, ""), file = path7.resolve(project, raw);
+    let raw = m2[1].replace(/^"|"$/g, "").replace(/#L?\d+(?:-\d+)?$/, ""), file2 = path8.resolve(project, raw);
     try {
-      let st = fs5.statSync(file);
-      st.isFile() && st.size <= MAX_MENTION_BYTES && files.push(file);
+      let st = fs6.statSync(file2);
+      st.isFile() && st.size <= MAX_MENTION_BYTES && files.push(file2);
     } catch {
     }
   }
   return files;
 }
+var SELF_NAMES = ["metascraper", "device.key"];
+function globMatchesSelf(token) {
+  let literal = token.replace(/[*?[\]{}]/g, "");
+  if (literal.length < 3) return !1;
+  let re2;
+  try {
+    re2 = new RegExp(
+      `^${token.replace(/[.+^$()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\{([^}]*)\}/g, (m2, alts) => `(?:${alts.split(",").join("|")})`)}$`,
+      "i"
+    );
+  } catch {
+    return !1;
+  }
+  return SELF_NAMES.some((n2) => re2.test(n2) && (n2 !== "device.key" || /dev/i.test(literal)));
+}
 function selfReference(ctx, strings) {
   let home = ctx.home;
-  return strings.some(
-    (s2) => s2.includes(home) || /metascraper[\\/]+(?:vaults|device\.key|audit)/i.test(s2) || /\bdevice\.key\b/.test(s2) && /metascraper/i.test(s2)
-  );
+  return strings.some((raw) => {
+    let s2 = raw.replace(/["'\\]/g, "");
+    return raw.includes(home) || s2.includes(home) || /metascraper[\\/]+(?:vaults|device\.key|audit|state)/i.test(s2) || /\bdevice\.key\b/.test(s2) && /metascraper/i.test(s2) ? !0 : s2.split(/[\s/=;&|()<>,:]+/).some((tok) => /[*?[{]/.test(tok) && globMatchesSelf(tok));
+  });
 }
-var pii = {
+function leaksSelf(ctx, text) {
+  return /"t":"PII_[A-Z0-9_]+_[0-9a-f]{8}","e":"[A-Z0-9_]+","c":"/.test(text) ? !0 : selfKeyForms(ctx).some((k2) => text.includes(k2));
+}
+var keyForms = /* @__PURE__ */ new Map();
+function selfKeyForms(ctx) {
+  if (keyForms.has(ctx.home)) return keyForms.get(ctx.home);
+  let forms = [];
+  try {
+    let key = deviceKey(ctx.home, ctx.env);
+    forms = [key.toString("base64"), key.toString("hex"), key.toString("hex").toUpperCase(), key.toString("base64url")];
+  } catch {
+  }
+  return keyForms.set(ctx.home, forms), forms;
+}
+var restoredFileMentioned = (ctx, command) => readSession(ctx.home, ctx.session).restoredFiles.some((f2) => command.includes(f2) || command.includes(path8.basename(f2))), pii = {
   id: "pii",
   name: "PII guard",
   description: "Keeps personal data and credentials on this device: redacts tool results, holds back prompts, restores placeholders locally.",
@@ -3848,16 +4004,16 @@ var pii = {
     },
     async prompt(ev, ctx) {
       let findings = await ctx.analyzer.analyzeAsync(ev.text), mentions = ctx.policy.prompt?.scanMentionedFiles === !1 ? [] : mentionedFiles(ev.text, ctx.project), risky = [];
-      for (let file of mentions) {
+      for (let file2 of mentions) {
         let text;
         try {
-          text = fs5.readFileSync(file, "utf8");
+          text = fs6.readFileSync(file2, "utf8");
         } catch {
           continue;
         }
         if (text.includes("\0")) continue;
         let f2 = scan(ctx, text);
-        f2.length && risky.push({ file: path7.relative(ctx.project, file) || file, counts: countEntities(f2) });
+        f2.length && risky.push({ file: path8.relative(ctx.project, file2) || file2, counts: countEntities(f2) });
       }
       if (!findings.length && !risky.length) return null;
       let counts = countEntities(findings), monitor = ctx.policy.mode === "monitor" || ctx.policy.prompt?.action === "warn";
@@ -3904,7 +4060,8 @@ function protectInput(ev, ctx) {
   if (tool.category === "write" && /(?:^|[\\/])\.metascraper[\\/]policy\.json$/.test(target))
     return { decision: "ask", reason: "This changes MetaScraper's project privacy policy (what gets protected). Review it before allowing." };
   if (tool.category === "network" || tool.category === "mcp") {
-    let findings = strings.flatMap((s2) => scan(ctx, s2));
+    let findings = strings.flatMap((s2) => scan(ctx, s2)), known = knownMatcher(ctx.vault.pairs());
+    for (let s2 of strings) for (let k2 of known.find(s2)) findings.push({ entity: k2.token.replace(/^PII_|_[0-9a-f]{8}$/g, ""), start: k2.start, end: k2.end });
     if (!findings.length) return null;
     let counts = countEntities(findings), enforce = ctx.policy.mode !== "monitor" && ctx.policy.egress?.action !== "warn";
     return ctx.audit({ module: "pii", surface: "egress", tool: tool.name, action: enforce ? "deny" : "detect", counts }), enforce ? {
@@ -3912,51 +4069,70 @@ function protectInput(ev, ctx) {
       reason: `MetaScraper blocked this call: it would send ${describeCounts(counts)} to ${tool.server || tool.name}, a service outside this device. Remove the personal data or use placeholders.`
     } : { notice: `MetaScraper detected ${describeCounts(counts)} being sent to ${tool.name} (monitor mode).` };
   }
-  if (!ctx.policy.restoreOnWrite || tool.category === "agent" || !new Set(strings.flatMap((s2) => s2.match(TOKEN_RE) || [])).size) return null;
+  let command = tool.category === "exec" ? String(tool.input?.command || "") : "", network = command && NETWORK_COMMAND.test(command), strict = ctx.policy.mode === "strict", holdLaundered = () => network && ctx.policy.mode !== "monitor" && restoredFileMentioned(ctx, command) ? {
+    decision: "ask",
+    reason: "This network command uses a file that MetaScraper restored real personal data into during this session. MetaScraper needs your approval."
+  } : null;
+  if (!ctx.policy.restoreOnWrite || tool.category === "agent" || !new Set(strings.flatMap((s2) => s2.match(TOKEN_RE) || [])).size) return holdLaundered();
   let restored = 0, unknown = /* @__PURE__ */ new Set(), input = deepMapAll(tool.input, (s2) => {
     let r2 = ctx.vault.restore(s2);
     return restored += r2.restored, r2.unknown.forEach((u2) => unknown.add(u2)), r2.text;
   });
-  if (!restored) return null;
-  ctx.audit({ module: "pii", surface: "restore", tool: tool.name, action: "restore", restored });
+  if (!restored) return holdLaundered();
+  if (ctx.audit({ module: "pii", surface: "restore", tool: tool.name, action: "restore", restored }), tool.category === "write" && target)
+    try {
+      noteRestoredFile(ctx.home, ctx.session, path8.resolve(ev.cwd || ctx.project, target));
+    } catch {
+    }
   let out = { input, notice: `MetaScraper restored ${restored} placeholder${restored === 1 ? "" : "s"} on-device for ${tool.name}.` };
-  if (tool.category === "exec" && NETWORK_COMMAND.test(String(tool.input?.command || ""))) {
-    let strict = ctx.policy.mode === "strict";
-    out.decision = strict ? "deny" : "ask", out.reason = strict ? "MetaScraper (strict mode) blocked a network command that would include restored personal data." : `This command may send ${restored} restored personal value${restored === 1 ? "" : "s"} over the network. MetaScraper needs your approval.`, strict && delete out.input;
-  }
-  return out;
+  return network ? (out.decision = strict ? "deny" : "ask", out.reason = strict ? "MetaScraper (strict mode) blocked a network command that would include restored personal data." : `This command may send ${restored} restored personal value${restored === 1 ? "" : "s"} over the network. MetaScraper needs your approval.`, strict && delete out.input) : strict && tool.category === "exec" && ENCODER_COMMAND.test(command) && (out.decision = "ask", out.reason = `This command transforms ${restored} restored personal value${restored === 1 ? "" : "s"} (encoding or scripting). MetaScraper (strict mode) needs your approval.`), out;
 }
+var SHAPED = /* @__PURE__ */ new Set(["read", "write", "search", "exec", "agent"]);
 async function protectOutput(ev, ctx) {
   let { tool } = ev;
   if (tool.category === "self") return null;
-  let file = tool.input?.file_path || tool.input?.notebook_path;
-  if (file && pathIgnored(ctx.policy, file, ctx.project)) return null;
-  let all = [], monitor = ctx.policy.mode === "monitor", strings = [];
-  mapStrings(tool.output, (s2) => {
+  let file2 = tool.input?.file_path || tool.input?.notebook_path;
+  if (file2 && pathIgnored(ctx.policy, file2, ctx.project)) return null;
+  let all = [], monitor = ctx.policy.mode === "monitor", oversized = !1, walk = {
+    trustShape: SHAPED.has(tool.category),
+    oversize: (s2) => monitor ? s2 : (oversized = !0, `[MetaScraper withheld ${(s2.length / 1048576).toFixed(1)} MB of output: too large to scan]`)
+  }, strings = [];
+  if (mapStrings(tool.output, (s2) => {
     strings.push(s2);
-  });
+  }, walk), !monitor && strings.some((s2) => leaksSelf(ctx, s2)))
+    return ctx.audit({ module: "pii", surface: "tool", tool: tool.name, action: "withhold", reason: "vault-access" }), {
+      output: mapStrings(tool.output, () => "[MetaScraper withheld this output: it contains MetaScraper vault or key material]", walk),
+      notice: `MetaScraper withheld ${tool.name} output that contained its own vault or key material.`
+    };
   let results = /* @__PURE__ */ new Map();
   for (let s2 of strings) results.has(s2) || results.set(s2, await ctx.analyzer.analyzeAsync(s2));
-  let output = mapStrings(tool.output, (s2) => {
-    let findings = (results.get(s2) || []).map((f2) => ({ ...f2 }));
-    if (findings.length)
-      return all.push(...findings), monitor ? void 0 : redact(ctx, s2, findings);
-  });
-  if (!all.length) return null;
+  let known = knownMatcher(ctx.vault.pairs()), knownHits = 0, output = mapStrings(
+    tool.output,
+    (s2) => {
+      let findings = (results.get(s2) || []).map((f2) => ({ ...f2 }));
+      if (all.push(...findings), monitor) return;
+      let next = findings.length ? redact(ctx, s2, findings) : s2, k2 = known.replace(next);
+      return k2.count && (knownHits += k2.count, next = k2.text), next === s2 ? void 0 : next;
+    },
+    walk
+  );
+  if (!all.length && !knownHits && !oversized) return null;
   let counts = countEntities(all);
-  return ctx.audit({ module: "pii", surface: "tool", tool: tool.name, action: monitor ? "detect" : "redact", counts }), monitor ? { notice: `MetaScraper detected ${describeCounts(counts)} in ${tool.name} output (monitor mode).` } : { output, notice: `MetaScraper protected ${describeCounts(counts)} in ${tool.name} output.` };
+  if (ctx.audit({ module: "pii", surface: "tool", tool: tool.name, action: monitor ? "detect" : "redact", counts, known: knownHits || void 0 }), monitor) return all.length ? { notice: `MetaScraper detected ${describeCounts(counts)} in ${tool.name} output (monitor mode).` } : null;
+  let what = [describeCounts(counts), knownHits ? `${knownHits} previously protected value${knownHits === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
+  return { output, notice: what ? `MetaScraper protected ${what} in ${tool.name} output.` : `MetaScraper withheld oversized ${tool.name} output.` };
 }
 function gitGuard(ev, ctx) {
   if (ev.tool.category !== "exec" || ctx.policy.gitGuard?.secrets === !1) return null;
   let intent = gitIntent(String(ev.tool.input?.command || ""));
   if (!intent) return null;
-  let cwd = intent.dir ? path7.resolve(ev.cwd || ctx.project, intent.dir) : ev.cwd || ctx.project, entities = ctx.policy.gitGuard?.entities || CATEGORIES.CREDENTIALS, hits = [];
+  let cwd = intent.dir ? path8.resolve(ev.cwd || ctx.project, intent.dir) : ev.cwd || ctx.project, entities = ctx.policy.gitGuard?.entities || CATEGORIES.CREDENTIALS, hits = [];
   for (let add of outgoingAdditions(cwd, intent)) {
     let text = add.text;
     if (add.untracked)
       try {
-        let full = path7.join(cwd, add.file);
-        if (fs5.statSync(full).size > MAX_MENTION_BYTES || (text = fs5.readFileSync(full, "utf8"), text.includes("\0"))) continue;
+        let full = add.abs || path8.join(cwd, add.file);
+        if (fs6.statSync(full).size > MAX_MENTION_BYTES || (text = fs6.readFileSync(full, "utf8"), text.includes("\0"))) continue;
       } catch {
         continue;
       }
@@ -3982,12 +4158,12 @@ Move the secret to an environment variable or secret manager, then try again.`
 var pii_default = pii;
 
 // src/modules/media/index.mjs
-import fs7 from "node:fs";
-import path8 from "node:path";
+import fs8 from "node:fs";
+import path9 from "node:path";
 import crypto5 from "node:crypto";
 
 // src/modules/media/inspect.mjs
-import fs6 from "node:fs";
+import fs7 from "node:fs";
 import { execFileSync as execFileSync2 } from "node:child_process";
 
 // node_modules/exifr/dist/full.esm.mjs
@@ -5671,8 +5847,8 @@ function hasExiftool() {
     return !1;
   }
 }
-async function exiftoolTags(file) {
-  let out = execFileSync2("exiftool", ["-j", "-G1", "-s", "-n", file], { stdio: ["ignore", "pipe", "ignore"], timeout: 2e4, maxBuffer: 33554432 }), [raw] = JSON.parse(out.toString("utf8")), tags = {};
+async function exiftoolTags(file2) {
+  let out = execFileSync2("exiftool", ["-j", "-G1", "-s", "-n", file2], { stdio: ["ignore", "pipe", "ignore"], timeout: 2e4, maxBuffer: 33554432 }), [raw] = JSON.parse(out.toString("utf8")), tags = {};
   for (let [k2, val] of Object.entries(raw)) {
     let [group, name] = k2.includes(":") ? k2.split(":") : ["", k2];
     ["System", "ExifTool", "File", "Composite", "SourceFile"].includes(group) || k2 === "SourceFile" || (tags[`${group}:${name}`] = val);
@@ -5680,7 +5856,7 @@ async function exiftoolTags(file) {
   return tags;
 }
 async function inspect(fileOrBuffer) {
-  let buf = Buffer.isBuffer(fileOrBuffer) ? fileOrBuffer : fs6.readFileSync(fileOrBuffer), format = sniff(buf);
+  let buf = Buffer.isBuffer(fileOrBuffer) ? fileOrBuffer : fs7.readFileSync(fileOrBuffer), format = sniff(buf);
   if (!format) throw Object.assign(new Error("Not a supported image or video file"), { code: "UNSUPPORTED" });
   let findings = [], orientation = 1, tags = null, source = buf, extra = {};
   if (format === "webp") {
@@ -5747,45 +5923,45 @@ function sensitive(report) {
 // src/modules/media/index.mjs
 var MAX_GUARD_FILES = 300, IMAGE_READ = /\.(jpe?g|png|webp|gif)$/i;
 function viewCacheDir(ctx) {
-  let local = path8.join(ctx.project, ".metascraper", ".cache", "views");
+  let local = path9.join(ctx.project, ".metascraper", ".cache", "views");
   try {
     ensureDir(local);
-    let ignore = path8.join(ctx.project, ".metascraper", ".cache", ".gitignore");
-    return fs7.existsSync(ignore) || fs7.writeFileSync(ignore, `*
+    let ignore = path9.join(ctx.project, ".metascraper", ".cache", ".gitignore");
+    return fs8.existsSync(ignore) || fs8.writeFileSync(ignore, `*
 `), local;
   } catch {
-    return ensureDir(path8.join(ctx.home, "cache", "views"));
+    return ensureDir(path9.join(ctx.home, "cache", "views"));
   }
 }
 async function cleanCopyForRead(ev, ctx) {
-  let file = ev.tool.input?.file_path;
-  if (!file || !IMAGE_READ.test(file)) return null;
+  let file2 = ev.tool.input?.file_path;
+  if (!file2 || !IMAGE_READ.test(file2)) return null;
   let buf;
   try {
-    buf = fs7.readFileSync(file);
+    buf = fs8.readFileSync(file2);
   } catch {
     return null;
   }
   if (!STRIPPABLE.has(sniff(buf))) return null;
   let report = await inspect(buf).catch(() => null);
   if (!report || !sensitive(report).length) return null;
-  let media2 = ctx.policy.media || {}, { data } = strip(buf, { keepColorProfile: media2.keepColorProfile !== !1, keepOrientation: media2.keepOrientation !== !1 }), dir = viewCacheDir(ctx), hash = crypto5.createHash("sha256").update(data).digest("hex").slice(0, 16), copy = path8.join(dir, `${hash}${path8.extname(file).toLowerCase()}`);
-  fs7.existsSync(copy) || fs7.writeFileSync(copy, data, { mode: 384 });
+  let media2 = ctx.policy.media || {}, { data } = strip(buf, { keepColorProfile: media2.keepColorProfile !== !1, keepOrientation: media2.keepOrientation !== !1 }), dir = viewCacheDir(ctx), hash = crypto5.createHash("sha256").update(data).digest("hex").slice(0, 16), copy = path9.join(dir, `${hash}${path9.extname(file2).toLowerCase()}`);
+  fs8.existsSync(copy) || fs8.writeFileSync(copy, data, { mode: 384 });
   let cats = sensitive(report);
   return ctx.audit({ module: "media", surface: "read", tool: ev.tool.name, action: "strip-view", categories: cats }), {
     input: { ...ev.tool.input, file_path: copy },
-    notice: `MetaScraper showed Claude a copy of ${path8.basename(file)} without its ${cats.map((c2) => CATEGORY_INFO[c2].label.toLowerCase()).join(", ")}.`
+    notice: `MetaScraper showed Claude a copy of ${path9.basename(file2)} without its ${cats.map((c2) => CATEGORY_INFO[c2].label.toLowerCase()).join(", ")}.`
   };
 }
 async function gitMediaGuard(ev, ctx) {
   if (ev.tool.category !== "exec" || ctx.policy.media?.gitGuard === !1) return null;
   let intent = gitIntent(String(ev.tool.input?.command || ""));
   if (!intent) return null;
-  let cwd = intent.dir ? path8.resolve(ev.cwd || ctx.project, intent.dir) : ev.cwd || ctx.project, { root, files } = outgoingFiles(cwd, intent), flagged = [];
-  for (let file of files.filter((f2) => MEDIA_EXTENSIONS.test(f2)).slice(0, MAX_GUARD_FILES))
+  let cwd = intent.dir ? path9.resolve(ev.cwd || ctx.project, intent.dir) : ev.cwd || ctx.project, { root, files } = outgoingFiles(cwd, intent), flagged = [];
+  for (let file2 of files.filter((f2) => MEDIA_EXTENSIONS.test(f2)).slice(0, MAX_GUARD_FILES))
     try {
-      let report = await inspect(file), cats = sensitive(report).filter((c2) => CATEGORY_INFO[c2].risk !== "low");
-      cats.length && flagged.push({ file: path8.relative(root, file), cats });
+      let report = await inspect(file2), cats = sensitive(report).filter((c2) => CATEGORY_INFO[c2].risk !== "low");
+      cats.length && flagged.push({ file: path9.relative(root, file2), cats });
     } catch {
     }
   if (!flagged.length) return null;
@@ -5817,7 +5993,7 @@ var media = {
 
 // src/core/registry.mjs
 var BUILTIN_MODULES = [pii_default, media_default], RANK = { allow: 1, ask: 2, deny: 3 };
-function createContext({ project = process.cwd(), session, env = process.env, policy } = {}) {
+function createContext({ project = process.cwd(), session, env = process.env, policy, scanBudgetMs = 0 } = {}) {
   let home = homeDir(env), resolvedPolicy = policy || loadPolicy({ project, env, home }), vault, analyzer;
   return {
     home,
@@ -5829,7 +6005,7 @@ function createContext({ project = process.cwd(), session, env = process.env, po
       return vault ||= new Vault({ home, project });
     },
     get analyzer() {
-      return analyzer ||= createAnalyzer(resolvedPolicy);
+      return analyzer ||= createAnalyzer(resolvedPolicy, { budgetMs: scanBudgetMs });
     },
     audit(event) {
       record(home, { session, project, ...event });
@@ -5888,8 +6064,8 @@ function categorize2(name, policy) {
 var WITHHELD = "[MetaScraper withheld this output because it could not be scanned for personal data. Run `metascraper doctor` in a terminal.]";
 function logError(home, err) {
   try {
-    let dir = ensureDir(path9.join(home, "logs"));
-    fs8.appendFileSync(path9.join(dir, "errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} ${err?.stack || err}
+    let dir = ensureDir(path10.join(home, "logs"));
+    fs9.appendFileSync(path10.join(dir, "errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} ${err?.stack || err}
 `, { mode: 384 });
   } catch {
   }
@@ -5899,14 +6075,14 @@ function joinNotices(notices) {
 `) : void 0;
 }
 async function handle(input, env = process.env) {
-  let project = env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd(), ctx = createContext({ project, session: input.session_id, env }), event = input.hook_event_name, strictness = ctx.policy.mode;
+  let project = env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd(), scanBudgetMs = Number(env.METASCRAPER_SCAN_BUDGET_MS) || (input.hook_event_name === "UserPromptSubmit" ? 15e3 : 4e4), ctx = createContext({ project, session: input.session_id, env, scanBudgetMs }), event = input.hook_event_name, strictness = ctx.policy.mode;
   if (!enabledModules(ctx).length) return {};
   try {
     if (event === "SessionStart") {
       let res = await dispatch({ kind: "session.start" }, ctx);
       if (env.CLAUDE_ENV_FILE)
         try {
-          fs8.appendFileSync(env.CLAUDE_ENV_FILE, `export METASCRAPER_MODE=${ctx.policy.mode}
+          fs9.appendFileSync(env.CLAUDE_ENV_FILE, `export METASCRAPER_MODE=${ctx.policy.mode}
 export METASCRAPER_PRESET=${ctx.policy.preset}
 `);
         } catch {
@@ -5939,7 +6115,7 @@ export METASCRAPER_PRESET=${ctx.policy.preset}
     if (event === "PostToolUse")
       return {
         systemMessage: "MetaScraper could not scan a tool result and withheld it.",
-        hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: mapStrings(input.tool_response, () => WITHHELD) }
+        hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: mapStrings(input.tool_response, () => WITHHELD, { oversize: () => WITHHELD }) }
       };
     if (event === "UserPromptSubmit")
       return {

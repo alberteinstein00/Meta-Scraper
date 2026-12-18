@@ -76,25 +76,39 @@ export const RECOGNIZERS = [
     id: "phone",
     entity: "PHONE",
     context: ["phone", "tel", "telephone", "mobile", "cell", "call", "fax", "whatsapp", "sms", "contact"],
-    find(text) {
+    find(text, checkpoint = () => {}) {
       const out = [];
-      for (const country of ["US", "GB"]) {
-        let found;
-        try {
-          found = findNumbers(text, { defaultCountry: country, v2: true });
-        } catch {
-          continue;
+      // Chunked so the scan budget is checked regularly; chunks overlap so a
+      // number on a boundary is still seen whole.
+      const CHUNK = 16384;
+      const OVERLAP = 48;
+      const seen = new Set();
+      for (let base = 0; base < text.length || base === 0; base += CHUNK) {
+        checkpoint();
+        const part = text.slice(base, base + CHUNK + OVERLAP);
+        for (const country of ["US", "GB"]) {
+          let found;
+          try {
+            found = findNumbers(part, { defaultCountry: country, v2: true });
+          } catch {
+            continue;
+          }
+          for (const f of found) {
+            const start = base + f.startsAt;
+            const end = base + f.endsAt;
+            if (seen.has(`${start}:${end}`)) continue;
+            seen.add(`${start}:${end}`);
+            const raw = text.slice(start, end);
+            const d = v.digits(raw);
+            if (!f.number.isValid() || d.length < 7) continue;
+            // Bare digit runs are usually IDs; real phone numbers are formatted.
+            const formatted = /[\s().+-]/.test(raw);
+            // 555-01xx is reserved for fiction.
+            if (/^(?:1)?\d{3}55501\d\d$/.test(d)) continue;
+            out.push({ start, end, score: formatted ? 0.6 : 0.3 });
+          }
         }
-        for (const f of found) {
-          const raw = text.slice(f.startsAt, f.endsAt);
-          const d = v.digits(raw);
-          if (!f.number.isValid() || d.length < 7) continue;
-          // Bare digit runs are usually IDs; real phone numbers are formatted.
-          const formatted = /[\s().+-]/.test(raw);
-          // 555-01xx is reserved for fiction.
-          if (/^(?:1)?\d{3}55501\d\d$/.test(d)) continue;
-          out.push({ start: f.startsAt, end: f.endsAt, score: formatted ? 0.6 : 0.3 });
-        }
+        if (base + CHUNK >= text.length) break;
       }
       return out;
     },
@@ -492,7 +506,7 @@ export const RECOGNIZERS = [
     entity: "PASSWORD",
     patterns: [
       {
-        re: /\b(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|passphrase|secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?key|encryption[_-]?key|token)(?:[_-][A-Za-z0-9]+)*["']?\s*(?:[:=]|:=|=>)\s*["'`]?([^\s"'`,;)}\]]{8,200})/gi,
+        re: /\b(?:[A-Za-z0-9]{1,24}[_-]){0,4}(?:password|passwd|pwd|passphrase|secret|api[_-]?key|apikey|access[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|signing[_-]?key|encryption[_-]?key|token)(?:[_-][A-Za-z0-9]{1,24}){0,4}["']?\s*(?:[:=]|:=|=>)\s*["'`]?([^\s"'`,;)}\]]{8,200})/gi,
         score: 0.75,
         group: 1,
       },

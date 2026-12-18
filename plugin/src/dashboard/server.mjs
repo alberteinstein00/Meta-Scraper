@@ -104,7 +104,7 @@ export function createDashboard({ ctx: initial, key = crypto.randomBytes(24).toS
       const file = scope === "project" ? projectPolicyFile(ctx.project) : path.join(ctx.home, "policy.json");
       const merged = { ...readJson(file, {}), ...cleanPolicy(policy || {}) };
       writeFileAtomic(file, `${JSON.stringify(merged, null, 2)}\n`, scope === "project" ? 0o644 : 0o600);
-      ctx = svc.context(ctx.project);
+      ctx = svc.context(ctx.project, ctx.env);
       ctx.audit({ module: "dashboard", surface: "policy", action: "update", scope });
       return { ok: true, effective: ctx.policy };
     },

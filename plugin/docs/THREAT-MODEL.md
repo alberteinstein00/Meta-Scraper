@@ -4,7 +4,7 @@
 
 **Accidental disclosure to the model provider.** An agent reads a customer export, a log, a `.env` file, a support ticket or a photo as a routine part of its work. Without MetaScraper, the contents go to a third-party model API and its logs. With MetaScraper, every tool result is scanned on the device and personal data is replaced before the result is returned to the agent host.
 
-**Disclosure to third-party tools.** Agents call web fetchers, search engines and MCP servers. Raw personal data in those calls is refused. Placeholders are never restored for network tools. A shell command that would carry restored values over the network needs the user's approval, or is refused in `strict` mode.
+**Disclosure to third-party tools.** Agents call web fetchers, search engines and MCP servers. Raw personal data in those calls is refused. Placeholders are never restored for network tools. A shell command that would carry restored values over the network, or that ships a file values were restored into, needs the user's approval, or is refused in `strict` mode. Encoded forms of protected values (base64, hex and similar) are recognised too.
 
 **Disclosure by the user.** A pasted customer record or an `@`-mentioned file would bypass tool hooks. Prompts are scanned before they are sent and held back if they contain personal data. `@`-mentioned files are checked too.
 
@@ -35,7 +35,12 @@ The location is `~/.local/share/metascraper` on Linux, `~/Library/Application Su
 
 ## Hardening against the agent itself
 
-- Tool calls that reference the vault, key or audit paths are refused.
+- Tool calls that reference the vault, key or audit paths are refused, including shell globs such as `meta*` or `metascrape?`. String matching can be evaded, so the output side is the real control: any tool result containing vault records or the device key (raw, base64 or hex) is withheld, whatever command produced it. For a hard boundary, add a sandbox `denyRead` rule for the MetaScraper data directory.
+- **Known-value matching.** Every tool result and every network-bound input is also checked against the values already in the vault, including encodings an agent could use to disguise them: base64 at any byte alignment, base64url, hex, URL encoding and reversed text. `echo PII_EMAIL_… | base64` therefore returns a placeholder, and the encoded value cannot be sent to a web tool.
+- **Restored files.** When a Write or Edit restores real values into a file, MetaScraper remembers that file for the session. A later network command that names it (`curl -d @out.txt …`) needs approval.
+- **Network commands** are recognised in command position: curl and wget, DNS tools (`nslookup`, `dig`), sockets (`nc`, `socat`, `openssl s_client`, `/dev/tcp`), PowerShell (`iwr`, `Invoke-*`), database clients, cloud CLIs and mail tools. Path segments such as `src/mail/` do not count. In `strict` mode, restoring values into encoders or interpreters (`base64`, `xxd`, `python`, `node`…) also needs approval.
+- **Scan budget.** Each hook stops scanning after 15 s (prompts) or 40 s (tools) and fails closed, well inside Claude Code's hook timeouts. A hook timeout would let the original through, so it must never be reached. Strings over 4 MB are withheld rather than passed through. Recognisers use bounded repetition so crafted input cannot make them slow.
+- **Unknown tool shapes.** Fields of MCP and plugin tool results are scanned in full. Only built-in tools, whose result shapes are known, keep their path and enum fields untouched.
 - Commands that loosen protection (`allow`, lowering `mode`, changing `preset`) need an interactive terminal, which an agent's shell does not have.
 - Agent edits to `.metascraper/policy.json` need the user's approval.
 - The dashboard listens on 127.0.0.1 only. It checks `Host` and `Origin` against DNS rebinding and cross-site requests. Revealing values and editing policy need a per-launch key that is delivered to the browser in the URL fragment. When an agent starts the dashboard, the key is never printed.

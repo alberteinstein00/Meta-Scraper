@@ -8,6 +8,8 @@ The effective policy is merged from these layers, lowest precedence first:
 4. **Project**: `.metascraper/policy.json`, committed with the repository. The stricter of the user's mode and the project's mode applies. Lists (`allow`, `customTerms`, `customPatterns`, `ignorePaths`) are combined across layers.
 5. **Managed**: `/etc/metascraper/policy.json` (`C:\ProgramData\metascraper\policy.json` on Windows) or `METASCRAPER_MANAGED_POLICY`. It overrides everything.
 
+The hook stops scanning after a time budget and fails closed: 15 s for prompts and 40 s for tool calls. `METASCRAPER_SCAN_BUDGET_MS` overrides it, and it must stay below the hook timeouts in `hooks/hooks.json`.
+
 Run `metascraper policy` to see the result and which layers it came from.
 
 ## Keys

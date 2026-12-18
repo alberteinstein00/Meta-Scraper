@@ -18,10 +18,13 @@ export function gitIntent(command) {
   if (!command || !/\bgit\b/.test(command)) return null;
   const parts = command.split(SPLIT);
   const has = (re) => parts.some((p) => re.test(p));
-  const commit = has(/^(?:\S+=\S+\s+)*git(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+commit\b/);
-  const push = has(/^(?:\S+=\S+\s+)*git(?:\s+-C\s+\S+)?(?:\s+-c\s+\S+)*\s+push\b/);
+  // `git` plus global options (-C dir, -c key=val, --git-dir, --work-tree).
+  const G = String.raw`\bgit(?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+--(?:git-dir|work-tree)(?:=|\s+)\S+)*\s+`;
+  const commit = has(new RegExp(String.raw`^(?:\S+=\S+\s+)*(?:sudo\s+)?` + G + String.raw`commit\b`));
+  const push = has(new RegExp(String.raw`^(?:\S+=\S+\s+)*(?:sudo\s+)?` + G + String.raw`push\b`));
   if (!commit && !push) return null;
-  const addsAll = has(/\bgit\s+add\b/) || has(/\bgit\s+commit\b.*\s-(?:[a-zA-Z]*a[a-zA-Z]*)\b/) || has(/\bgit\s+commit\b.*--all\b/);
+  const addsAll =
+    has(new RegExp(`${G}(?:add|stage)\\b`)) || has(new RegExp(`${G}commit\\b.*\\s-(?:[a-zA-Z]*a[a-zA-Z]*)\\b`)) || has(new RegExp(`${G}commit\\b.*--all\\b`));
   const dirMatch = /\bgit\s+-C\s+("[^"]+"|'[^']+'|\S+)/.exec(command) || /^\s*cd\s+("[^"]+"|'[^']+'|\S+)\s*&&/.exec(command);
   const dir = dirMatch ? dirMatch[1].replace(/^["']|["']$/g, "") : null;
   return { commit, push, addsAll, dir };
@@ -70,6 +73,8 @@ export function outgoingAdditions(cwd, intent) {
   if (intent.push) {
     const upstream = git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     if (upstream) diffs.push(git(root, ["diff", "-U0", "--no-color", "--no-ext-diff", `${upstream.trim()}...HEAD`]));
+    // First push of a branch: everything reachable from HEAD that no remote has.
+    else diffs.push(git(root, ["log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=", "HEAD", "--not", "--remotes"]));
   }
   const additions = [];
   for (const diff of diffs.filter(Boolean)) {
@@ -84,7 +89,7 @@ export function outgoingAdditions(cwd, intent) {
   }
   if (intent.commit && intent.addsAll) {
     const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
-    for (const f of (untracked || "").split("\0").filter(Boolean)) additions.push({ file: f, untracked: true });
+    for (const f of (untracked || "").split("\0").filter(Boolean)) additions.push({ file: f, abs: path.join(root, f), untracked: true });
   }
   return additions;
 }

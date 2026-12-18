@@ -64,7 +64,10 @@ function joinNotices(notices) {
 
 export async function handle(input, env = process.env) {
   const project = env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
-  const ctx = createContext({ project, session: input.session_id, env });
+  // Stay well inside the hook timeouts (25 s prompt, 60 s tools) so a slow scan
+  // fails closed here rather than timing out, which Claude Code treats as allow.
+  const scanBudgetMs = Number(env.METASCRAPER_SCAN_BUDGET_MS) || (input.hook_event_name === "UserPromptSubmit" ? 15000 : 40000);
+  const ctx = createContext({ project, session: input.session_id, env, scanBudgetMs });
   const event = input.hook_event_name;
   const strictness = ctx.policy.mode;
   if (!enabledModules(ctx).length) return {};
@@ -126,7 +129,7 @@ export async function handle(input, env = process.env) {
     if (event === "PostToolUse") {
       return {
         systemMessage: "MetaScraper could not scan a tool result and withheld it.",
-        hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: mapStrings(input.tool_response, () => WITHHELD) },
+        hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput: mapStrings(input.tool_response, () => WITHHELD, { oversize: () => WITHHELD }) },
       };
     }
     if (event === "UserPromptSubmit") {
