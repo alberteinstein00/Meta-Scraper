@@ -7,7 +7,7 @@
     {
       "name": "metascraper",
       "source": "./plugin",
-      "description": "Keeps personal data, credentials and photo metadata on your device: redacts what the model sees, restores values locally, and stops leaks in prompts, network calls and commits.",
+      "description": "Requires Claude Code 2.1.295+ and Node.js 20.11+. On-device redaction and photo metadata removal. Prompt and pre-tool hook failures block the action; a failed post-tool hook may not withhold the original result.",
       "version": "1.0.0",
       "category": "security",
       "tags": ["privacy", "pii", "dlp", "secrets", "exif", "compliance"]

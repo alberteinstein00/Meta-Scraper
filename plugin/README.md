@@ -33,7 +33,7 @@ It ships as a Claude Code plugin. The core runs on a vendor-neutral event model,
 /plugin install metascraper@meta-scraper
 ```
 
-Requires Node.js 20.11+. Blocking prompt submission or a tool call when its hook crashes or times out requires Claude Code v2.1.295+. A failed post-tool hook cannot guarantee the original result is withheld. See the [threat model](docs/THREAT-MODEL.md). Nothing to `npm install`: the plugin ships pre-built bundles. Settings (mode, preset, always-protect terms, optional local Presidio URL) are asked for at install and can be changed in `/plugin`.
+Use Claude Code 2.1.295+ and Node.js 20.11+. Earlier Claude Code versions do not support blocking prompt submission or a tool call when its hook crashes or times out; do not rely on that protection there. A failed post-tool hook cannot guarantee the original result is withheld. See the [threat model](docs/THREAT-MODEL.md). Nothing to `npm install`: the plugin ships pre-built bundles. Settings (mode, preset, always-protect terms, optional local Presidio URL) are asked for at install and can be changed in `/plugin`.
 
 ### What the plugin adds
 
