@@ -133,6 +133,6 @@
     "eslint": "^9.21.0"
   },
   "dependencies": {
-    "exiftool-vendored": "^29.2.0"
+    "exiftool-vendored": "^35.19.0"
   }
 }
